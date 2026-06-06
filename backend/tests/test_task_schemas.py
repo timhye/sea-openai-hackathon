@@ -4,9 +4,11 @@ from pydantic import ValidationError
 from app.task_schemas import (
     ApprovalRequest,
     ArtifactType,
+    ConversationTurn,
     ExecutionArtifact,
     ExecutionPlan,
     ExecutionStep,
+    PlannerContext,
     StepStatus,
     TaskResult,
     TaskStatus,
@@ -195,6 +197,34 @@ def test_execution_artifact_rejects_unknown_type_and_requires_step():
             "title": "Report",
             "data": "body",
         })
+
+
+def test_planner_context_accepts_prior_conversation_and_artifacts():
+    context = PlannerContext.model_validate({
+        "run_id": "run_multi_tool",
+        "current_message": "Make the prior report shorter.",
+        "prior_turns": [
+            {
+                "id": "turn_1",
+                "run_id": "run_multi_tool",
+                "role": "user",
+                "content": "Write a report.",
+            }
+        ],
+        "artifacts": [
+            {
+                "id": "artifact_report",
+                "type": "markdown",
+                "title": "Report",
+                "data": "- Finding",
+                "step_id": "write_report",
+            }
+        ],
+    })
+
+    assert isinstance(context.prior_turns[0], ConversationTurn)
+    assert context.prior_turns[0].role == "user"
+    assert context.artifacts[0].id == "artifact_report"
 
 
 def test_task_schemas_are_independent_from_concept_graph_models():

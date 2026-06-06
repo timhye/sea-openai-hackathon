@@ -86,6 +86,18 @@ class ExecutionPlan(BaseModel):
     rationale: str
 
 
+class ConversationRole(str, Enum):
+    user = "user"
+    assistant = "assistant"
+
+
+class ConversationTurn(BaseModel):
+    id: str
+    run_id: str
+    role: ConversationRole
+    content: str
+
+
 class ApprovalRequest(BaseModel):
     id: str
     step_id: str
@@ -122,4 +134,15 @@ class TaskRunSnapshot(BaseModel):
     result: TaskResult | None = None
     missing_capabilities: list[str] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
+    follow_up_of: str | None = None
+    conversation: list[ConversationTurn] = Field(default_factory=list)
+
+
+class PlannerContext(BaseModel):
+    run_id: str
+    current_message: str
+    prior_turns: list[ConversationTurn]
+    artifacts: list[ExecutionArtifact]
+    plan: ExecutionPlan | None = None
+    result: TaskResult | None = None
     follow_up_of: str | None = None

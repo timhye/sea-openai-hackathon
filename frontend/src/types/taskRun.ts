@@ -81,6 +81,13 @@ export interface TaskResult {
   next_actions: string[];
 }
 
+export interface ConversationTurn {
+  id: string;
+  run_id: string;
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface TaskRunSnapshot {
   run_id: string;
   task: string;
@@ -94,6 +101,7 @@ export interface TaskRunSnapshot {
   missing_capabilities: string[];
   errors: Array<{ step_id?: string; message: string }>;
   follow_up_of?: string | null;
+  conversation: ConversationTurn[];
 }
 
 export type TaskRunEvent =
@@ -132,6 +140,12 @@ export type TaskRunEvent =
       seq: number;
       run_id: string;
       data: ExecutionArtifact;
+    }
+  | {
+      type: "conversation_appended";
+      seq: number;
+      run_id: string;
+      data: ConversationTurn;
     }
   | {
       type: "task_status";
