@@ -1,72 +1,83 @@
-from __future__ import annotations
+"""In-process event transport for live graph streaming.
 
+A ``RunStream`` owns one run's :class:`GraphEventTranslator` plus the list of SSE
+subscriber queues. The build/query driver mutates the translator and ``publish``es
+the resulting events; each subscriber's ``asyncio.Queue`` receives them. ``seq`` is
+a per-run monotonic counter stamped at publish time so a reconnecting client can
+drop anything already covered by its initial snapshot.
+
+Single-process / single-worker by design (demo scale): the registry is a plain
+dict, so it does NOT survive a process restart and is NOT shared across uvicorn
+workers. Run the API with one worker.
+"""
 import asyncio
 import json
-from typing import Any
+
+from app.streaming.translator import GraphEventTranslator
 
 
-def format_sse(event: dict[str, Any]) -> str:
-    """Serialize one event as an SSE frame."""
+def format_sse(event: dict) -> str:
+    """Serialize one envelope event as a Server-Sent-Events data frame."""
     return f"data: {json.dumps(event)}\n\n"
 
 
 class RunStream:
-    def __init__(self, run_id: str) -> None:
+    def __init__(self, run_id: str):
         self.run_id = run_id
-        self.done = False
+        self.translator = GraphEventTranslator()
+        self._subscribers: list[asyncio.Queue] = []
         self._seq = 0
-        self._snapshot: dict[str, Any] = {"nodes": [], "edges": [], "sources": []}
-        self._subscribers: list[asyncio.Queue[dict[str, Any]]] = []
+        self.done = False
 
     @property
     def seq(self) -> int:
         return self._seq
 
-    def set_snapshot(self, snapshot: dict[str, Any]) -> None:
-        self._snapshot = snapshot
+    def publish(self, events: list[dict]) -> None:
+        # Synchronous (no await): a chunk's translate()+publish() is atomic on the
+        # event loop, so a concurrent snapshot read never sees a half-applied step.
+        for ev in events:
+            self._seq += 1
+            ev["seq"] = self._seq
+            for q in list(self._subscribers):
+                q.put_nowait(ev)
 
-    def snapshot_event(self) -> dict[str, Any]:
+    def subscribe(self) -> asyncio.Queue:
+        q: asyncio.Queue = asyncio.Queue()
+        self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue) -> None:
+        if q in self._subscribers:
+            self._subscribers.remove(q)
+
+    def snapshot_event(self, phase: str = "build") -> dict:
+        """Full current graph, tagged with the current seq. Sent first on every new
+        SSE connection; the client applies later deltas (seq > this) on top."""
         return {
             "type": "snapshot",
+            "phase": phase,
+            "layer": None,
             "seq": self._seq,
-            "data": self._snapshot,
+            "data": self.translator.snapshot(),
         }
-
-    def publish(self, events: list[dict[str, Any]]) -> None:
-        for event in events:
-            self._seq += 1
-            envelope = {**event, "seq": self._seq}
-            for subscriber in list(self._subscribers):
-                subscriber.put_nowait(envelope)
-
-    def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
-        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-        self._subscribers.append(queue)
-        return queue
-
-    def unsubscribe(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
-        if queue in self._subscribers:
-            self._subscribers.remove(queue)
-
-    def close(self) -> None:
-        self.done = True
-        self.publish([{"type": "done", "data": {"run_id": self.run_id}}])
 
 
 class StreamRegistry:
-    def __init__(self) -> None:
-        self._streams: dict[str, RunStream] = {}
+    def __init__(self):
+        self._runs: dict[str, RunStream] = {}
 
     def create(self, run_id: str) -> RunStream:
-        stream = RunStream(run_id)
-        self._streams[run_id] = stream
-        return stream
+        rs = RunStream(run_id)
+        self._runs[run_id] = rs
+        return rs
 
     def get(self, run_id: str) -> RunStream | None:
-        return self._streams.get(run_id)
+        return self._runs.get(run_id)
 
     def drop(self, run_id: str) -> None:
-        self._streams.pop(run_id, None)
+        self._runs.pop(run_id, None)
 
 
+# Module-level singleton shared by the driver and the SSE endpoint.
 registry = StreamRegistry()

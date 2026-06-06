@@ -1,18 +1,14 @@
-from __future__ import annotations
-
-from copy import deepcopy
-
-from app.pipeline_graph import map_results_node
+from app.pipeline_graph import map_results_node, pipeline_graph
 
 
-def _base_state(expansion: dict | None = None) -> dict:
+def _base_state(expansion=None, layer="L2", parent_id="mechanism"):
     return {
         "concept": "FlashAttention",
-        "parent_id": "mechanism",
+        "parent_id": parent_id,
         "parent_label": "Mechanism",
-        "parent_summary": "How it works.",
+        "parent_summary": "Tiling.",
         "parent_edge_type": "explains",
-        "layer": "L2",
+        "layer": layer,
         "findings": [],
         "expansion": expansion,
         "result_nodes": [],
@@ -21,150 +17,90 @@ def _base_state(expansion: dict | None = None) -> dict:
     }
 
 
-def test_map_results_leaf_returns_empty() -> None:
-    result = map_results_node(
-        _base_state(
-            {
-                "child_nodes": [],
-                "edges": [],
-                "continue_signal": "LEAF",
-                "branch_priority": "low",
-                "rationale": "Atomic.",
-            }
-        )
-    )
-
-    assert result == {"result_nodes": [], "result_edges": [], "result_sources": []}
-
-
-def test_map_results_stamps_layer_parent_and_expansion_metadata() -> None:
-    result = map_results_node(
-        _base_state(
-            {
-                "child_nodes": [
-                    {
-                        "id": "online_softmax",
-                        "label": "Online softmax",
-                        "summary": "Maintains a running normalizer.",
-                        "sources": [
-                            {
-                                "local_id": 1,
-                                "title": "FlashAttention",
-                                "url": "https://arxiv.org/abs/2205.14135",
-                                "publisher": "arXiv",
-                            }
-                        ],
-                        "support_level": "strong",
-                        "layer": "ignored",
-                    }
-                ],
-                "edges": [],
-                "continue_signal": "EXPAND_DEEPER",
-                "branch_priority": "high",
-                "rationale": "Rich.",
-            }
-        )
-    )
-
-    node = result["result_nodes"][0]
-    assert node["layer"] == "L2"
-    assert node["parent_id"] == "mechanism"
-    assert node["branch_priority"] == "high"
-    assert node["continue_signal"] == "EXPAND_DEEPER"
-    assert node["source_ids"] == [1]
-    assert result["result_sources"][0]["local_id"] == 1
+def test_map_results_leaf_returns_empty():
+    state = _base_state(expansion={
+        "child_nodes": [],
+        "edges": [],
+        "continue_signal": "LEAF",
+        "branch_priority": "low",
+        "rationale": "Atomic.",
+        "merges": [],
+        "additional_parents": [],
+    })
+    result = map_results_node(state)
+    assert result["result_nodes"] == []
+    assert result["result_edges"] == []
+    assert result["result_sources"] == []
 
 
-def test_map_results_adds_deterministic_hierarchy_edge() -> None:
-    result = map_results_node(
-        _base_state(
-            {
-                "child_nodes": [
-                    {
-                        "id": "tiling",
-                        "label": "Tiling",
-                        "summary": "Blocks computation.",
-                        "sources": [],
-                        "support_level": "moderate",
-                        "layer": "L2",
-                    }
-                ],
-                "edges": [],
-                "continue_signal": "LEAF",
-                "branch_priority": "medium",
-                "rationale": "Done.",
-            }
-        )
-    )
-
-    assert result["result_edges"] == [
-        {
-            "source": "tiling",
-            "target": "mechanism",
-            "type": "part_of",
-            "label": "part_of",
-            "reason": "Tiling is part of Mechanism.",
-            "support_level": "moderate",
-            "source_ids": [],
-        }
-    ]
+def test_map_results_none_expansion_returns_empty():
+    result = map_results_node(_base_state(expansion=None))
+    assert result["result_nodes"] == []
+    assert result["result_edges"] == []
+    assert result["result_sources"] == []
 
 
-def test_map_results_filters_invalid_semantic_edges() -> None:
-    result = map_results_node(
-        _base_state(
-            {
-                "child_nodes": [
-                    {
-                        "id": "tiling",
-                        "label": "Tiling",
-                        "summary": "Blocks computation.",
-                        "sources": [],
-                        "support_level": "strong",
-                        "layer": "L2",
-                    }
-                ],
-                "edges": [
-                    {
-                        "source": "tiling",
-                        "target": "missing",
-                        "type": "explains",
-                        "reason": "Invalid.",
-                        "support_level": "weak",
-                    }
-                ],
-                "continue_signal": "LEAF",
-                "branch_priority": "low",
-                "rationale": "Done.",
-            }
-        )
-    )
-
-    assert len(result["result_edges"]) == 1
-    assert result["result_edges"][0]["type"] == "part_of"
-
-
-def test_map_results_does_not_mutate_input() -> None:
+def test_map_results_tags_layer_and_parent():
     state = _base_state(
-        {
+        layer="L2",
+        parent_id="mechanism",
+        expansion={
             "child_nodes": [
-                {
-                    "id": "tiling",
-                    "label": "Tiling",
-                    "summary": "Blocks computation.",
-                    "sources": [],
-                    "support_level": "strong",
-                    "layer": "L2",
-                }
+                {"id": "tiling", "label": "Tiling", "summary": "SRAM.", "sources": [{"local_id": 1, "title": "T", "url": "u", "publisher": "p"}], "support_level": "strong", "layer": "L2"}
             ],
-            "edges": [],
-            "continue_signal": "LEAF",
-            "branch_priority": "low",
-            "rationale": "Done.",
+            "edges": [{"source": "mechanism", "target": "tiling", "type": "explains", "reason": "r", "support_level": "strong"}],
+            "continue_signal": "EXPAND_DEEPER",
+            "branch_priority": "high",
+            "rationale": "Rich.",
+            "merges": [],
+            "additional_parents": [],
         }
     )
-    original = deepcopy(state)
+    result = map_results_node(state)
+    assert result["result_nodes"][0]["layer"] == "L2"
+    assert result["result_nodes"][0]["parent_id"] == "mechanism"
+    assert result["result_nodes"][0]["branch_priority"] == "high"
+    assert len(result["result_sources"]) == 1
+    hierarchy_edges = [e for e in result["result_edges"] if e["type"] == "part_of"]
+    assert hierarchy_edges == [{
+        "source": "tiling",
+        "target": "mechanism",
+        "type": "part_of",
+        "label": "part_of",
+        "reason": "Tiling is part of Mechanism",
+        "support_level": "strong",
+    }]
+    explains = [e for e in result["result_edges"] if e["type"] == "explains"]
+    assert explains[0]["label"] == "explains"
 
-    map_results_node(state)
 
-    assert state == original
+def test_map_results_dedupes_duplicate_hierarchy_edge():
+    state = _base_state(
+        layer="L2",
+        parent_id="mechanism",
+        expansion={
+            "child_nodes": [
+                {"id": "tiling", "label": "Tiling", "summary": "SRAM.", "sources": [], "support_level": "strong", "layer": "L2"}
+            ],
+            "edges": [{"source": "tiling", "target": "mechanism", "type": "part_of", "label": "part_of", "reason": "model edge", "support_level": "weak"}],
+            "continue_signal": "EXPAND_DEEPER",
+            "branch_priority": "high",
+            "rationale": "Rich.",
+            "merges": [],
+            "additional_parents": [],
+        }
+    )
+    result = map_results_node(state)
+    hierarchy_edges = [e for e in result["result_edges"] if e["source"] == "tiling" and e["target"] == "mechanism" and e["type"] == "part_of"]
+    assert len(hierarchy_edges) == 1
+    assert hierarchy_edges[0]["reason"] == "Tiling is part of Mechanism"
+    assert hierarchy_edges[0]["support_level"] == "strong"
+
+
+def test_pipeline_graph_compiles():
+    assert pipeline_graph is not None
+
+
+def test_pipeline_graph_runtime_bypasses_linker():
+    node_names = set(pipeline_graph.get_graph().nodes)
+    assert "linker" not in node_names

@@ -1,60 +1,39 @@
 from __future__ import annotations
-
-from pathlib import Path
-from typing import Any, Literal
-
-from pydantic import Field
-from pydantic_settings import (
-    BaseSettings,
-    PydanticBaseSettingsSource,
-    SettingsConfigDict,
-    YamlConfigSettingsSource,
-)
-
-
-CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "config.yaml"
+from typing import Tuple, Type
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict, YamlConfigSettingsSource
 
 
 class Settings(BaseSettings):
-    openai_api_key: str = ""
+    # Secret — must come from .env or environment, never from YAML
+    openai_api_key: str
+
+    # Tuneable params — defaults here, overridden by config.yaml, overridden again by env vars
     main_model: str = "gpt-4o-mini"
     cheap_model: str = "gpt-4o-mini"
     embedding_model: str = "text-embedding-3-small"
-    max_depth: int = Field(default=3, ge=1, le=5)
-    bfs_k: int = Field(default=8, ge=1, le=20)
-    max_children_l2: int = Field(default=4, ge=1, le=8)
-    max_children_l3: int = Field(default=3, ge=1, le=8)
-    query_top_k: int = Field(default=5, ge=1, le=20)
-    query_history_turns: int = Field(default=3, ge=1, le=10)
-    agent_mode: Literal["deterministic", "openai"] = "deterministic"
+    max_depth: int = 3
+    bfs_k: int = 8
+    max_children_l2: int = 4
+    max_children_l3: int = 3
+    query_top_k: int = 5
 
     model_config = SettingsConfigDict(
         env_file=".env",
-        yaml_file=str(CONFIG_PATH),
-        env_prefix="MAKDS_",
+        yaml_file="config/config.yaml",
         extra="ignore",
     )
 
     @classmethod
     def settings_customise_sources(
         cls,
-        settings_cls: type[BaseSettings],
+        settings_cls: Type[BaseSettings],
         init_settings: PydanticBaseSettingsSource,
         env_settings: PydanticBaseSettingsSource,
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
-    ) -> tuple[PydanticBaseSettingsSource, ...]:
-        return (
-            init_settings,
-            env_settings,
-            dotenv_settings,
-            YamlConfigSettingsSource(settings_cls),
-        )
+    ) -> Tuple[PydanticBaseSettingsSource, ...]:
+        # Priority (highest → lowest): env vars → .env → config.yaml → defaults
+        return env_settings, dotenv_settings, YamlConfigSettingsSource(settings_cls), init_settings
 
 
-def load_settings(**overrides: Any) -> Settings:
-    """Create settings with optional explicit overrides."""
-    return Settings(**overrides)
-
-
-settings = load_settings()
+settings = Settings()

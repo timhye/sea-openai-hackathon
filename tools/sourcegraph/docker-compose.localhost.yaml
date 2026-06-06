@@ -1,0 +1,6 @@
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:7080:80"
+  prometheus:
+    ports: !override []

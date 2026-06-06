@@ -1,21 +1,11 @@
-from __future__ import annotations
+from app.config import settings
 
-from app.config import load_settings
-
-
-def test_settings_import_without_openai_key() -> None:
-    settings = load_settings(openai_api_key="")
-
-    assert settings.openai_api_key == ""
+def test_config_defaults():
+    assert settings.main_model == "gpt-4o-mini"
+    assert settings.cheap_model == "gpt-4o-mini"
+    assert settings.embedding_model == "text-embedding-3-small"
     assert settings.max_depth == 3
-    assert settings.query_history_turns == 3
-    assert settings.agent_mode == "deterministic"
-
-
-def test_settings_accept_safe_overrides() -> None:
-    settings = load_settings(max_depth=4, bfs_k=3, query_top_k=2, agent_mode="openai")
-
-    assert settings.max_depth == 4
-    assert settings.bfs_k == 3
-    assert settings.query_top_k == 2
-    assert settings.agent_mode == "openai"
+    assert settings.bfs_k == 8
+    assert settings.max_children_l2 == 4
+    assert settings.max_children_l3 == 3
+    assert settings.query_top_k == 5

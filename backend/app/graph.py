@@ -1,0 +1,376 @@
+import math
+from langgraph.graph import StateGraph, START, END
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import interrupt, Send
+
+from app.agents.base import get_client, traced_node
+from app.config import settings
+from app.pipeline_graph import pipeline_graph
+from app.postprocessing import postprocess_node
+from app.reconciliation import reconcile_node
+from app.schemas import QueryAgentOutput
+from app.state import MainState, PipelineState, Replace
+
+
+_L1_ANCHORS = [
+    ("prerequisites", "Prerequisites"),
+    ("mechanism", "Mechanism"),
+    ("failure_modes", "Failure Modes"),
+    ("history", "History & Motivation"),
+    ("applications", "Applications"),
+]
+
+_CLASSIFY_PROMPT = (
+    "You are a query classification agent. Given context from a knowledge graph and a user question, "
+    "classify the question as: "
+    "'answered' — the graph already contains enough information to answer it, "
+    "'expand' — the graph is missing a concept needed to answer it (provide target_node_id of best parent), "
+    "'clarify' — the question is ambiguous or out of scope. "
+    "Return structured output."
+)
+
+
+def initialize_node(state: dict) -> dict:
+    concept = state["concept"]
+    l0_id = concept.lower().replace(" ", "_")
+    l0 = {"id": l0_id, "label": concept, "layer": "L0", "summary": f"The concept of {concept}.", "sources": [], "support_level": "strong", "parent_id": None}
+
+    anchors = []
+    for anchor_id, anchor_label in _L1_ANCHORS:
+        anchors.append({
+            "id": anchor_id,
+            "label": anchor_label,
+            "layer": "L1",
+            "summary": f"{anchor_label} of {concept}.",
+            "sources": [],
+            "support_level": "strong",
+            "parent_id": l0_id,
+        })
+
+    return {
+        "nodes": [l0] + anchors,
+        "edges": [],
+        "sources": [],
+        "bfs_candidates": anchors,
+        "current_layer": 2,
+        "stage": "building",
+    }
+
+
+def _make_sends(state: MainState) -> list[Send]:
+    layer = f"L{state['current_layer']}"
+    return [
+        Send("pipeline_subgraph", {
+            "concept": state["concept"],
+            "parent_id": node["id"],
+            "parent_label": node.get("label", node["id"]),
+            "parent_summary": node.get("summary", ""),
+            "parent_edge_type": "explains",
+            "layer": layer,
+            "findings": [],
+            "expansion": None,
+            "result_nodes": [],
+            "result_edges": [],
+            "result_sources": [],
+        })
+        for node in state["bfs_candidates"]
+    ]
+
+
+_PRIORITY_WEIGHT = {"high": 1.0, "medium": 0.5, "low": 0.1}
+
+
+def bfs_score(node: dict) -> float:
+    # Ranks within the EXPAND_DEEPER pool only — continue_signal filtering happens in advance_layer_node
+    priority = _PRIORITY_WEIGHT.get(node.get("branch_priority", "low"), 0.1)
+    source_count = len(node.get("sources", []))
+    source_score = min(source_count / 3.0, 1.0) * 0.2
+    return priority + source_score
+
+
+def advance_layer_node(state: MainState) -> dict:
+    current = state["current_layer"]
+    layer_nodes = [n for n in state["nodes"] if n.get("layer") == f"L{current}"]
+    expandable = [n for n in layer_nodes if n.get("continue_signal") == "EXPAND_DEEPER"]
+    scored = sorted(expandable, key=bfs_score, reverse=True)
+    candidates = scored[:settings.bfs_k]
+    return {
+        "current_layer": current + 1,
+        "bfs_candidates": candidates,
+    }
+
+
+def route_advance_layer(state: MainState):
+    # Returns list[Send] to fan-out into pipeline_subgraph, or str to exit loop.
+    # Guard on bfs_candidates: an empty pool (no EXPAND_DEEPER nodes at this layer)
+    # would make _make_sends return [], yielding zero destinations from the
+    # conditional edge and silently stalling the graph before postprocess.
+    if state["current_layer"] <= state["max_depth"] and state["bfs_candidates"]:
+        return _make_sends(state)
+    return "postprocess"
+
+
+async def precompute_embeddings_node(state: MainState) -> dict:
+    client = get_client()
+    nodes = state["nodes"]
+    if not nodes:
+        return {"node_embeddings": {}, "stage": "complete"}
+
+    summaries = [n.get("summary", "") for n in nodes]
+    resp = await client.embeddings.create(model=settings.embedding_model, input=summaries)
+    embeddings = {nodes[i]["id"]: resp.data[i].embedding for i in range(len(nodes))}
+    return {"node_embeddings": embeddings, "stage": "complete"}
+
+
+def build_complete_node(state: MainState) -> dict:
+    query_data = interrupt({"status": "ready"})
+    return {"query": query_data.get("query"), "stage": "querying"}
+
+
+def _cosine_sim(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(x * x for x in b))
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def _rrf_fuse(ranking_a: list[str], ranking_b: list[str], k: int = 60) -> list[str]:
+    scores: dict[str, float] = {}
+    for rank, node_id in enumerate(ranking_a):
+        scores[node_id] = scores.get(node_id, 0.0) + 1.0 / (k + rank + 1)
+    for rank, node_id in enumerate(ranking_b):
+        scores[node_id] = scores.get(node_id, 0.0) + 1.0 / (k + rank + 1)
+    return sorted(scores.keys(), key=lambda x: scores[x], reverse=True)
+
+
+async def classify_query_node(state: MainState) -> dict:
+    from rank_bm25 import BM25Okapi
+
+    client = get_client()
+    nodes = state["nodes"]
+    query = state["query"] or ""
+
+    corpus = [n.get("summary", "").split() for n in nodes]
+    bm25 = BM25Okapi(corpus)
+    bm25_scores = bm25.get_scores(query.split())
+    bm25_ranking = [nodes[i]["id"] for i in sorted(range(len(nodes)), key=lambda x: bm25_scores[x], reverse=True)]
+
+    query_emb_resp = await client.embeddings.create(model=settings.embedding_model, input=query)
+    query_emb = query_emb_resp.data[0].embedding
+    cosine_ranking = sorted(
+        state["node_embeddings"].keys(),
+        key=lambda nid: _cosine_sim(query_emb, state["node_embeddings"][nid]),
+        reverse=True,
+    )
+
+    top_ids = _rrf_fuse(bm25_ranking, cosine_ranking)[: settings.query_top_k]
+    top_ids_set = set(top_ids)
+    top_nodes = [n for n in nodes if n["id"] in top_ids_set]
+
+    neighbors: list[dict] = []
+    for edge in state["edges"]:
+        src, tgt = edge.get("source"), edge.get("target")
+        # One-hop traversal: the edge must touch a top node; add the far endpoint.
+        if src in top_ids_set and tgt and tgt not in top_ids_set:
+            nid = tgt
+        elif tgt in top_ids_set and src and src not in top_ids_set:
+            nid = src
+        else:
+            continue
+        neighbor = next((n for n in nodes if n["id"] == nid), None)
+        if neighbor and neighbor not in neighbors:
+            neighbors.append(neighbor)
+    context = top_nodes + neighbors[:5]
+
+    context_text = "\n\n".join(f"Node: {n['label']}\n{n.get('summary', '')}" for n in context)
+    resp = await client.beta.chat.completions.parse(
+        model=settings.cheap_model,
+        messages=[
+            {"role": "system", "content": _CLASSIFY_PROMPT},
+            {"role": "user", "content": f"Graph context:\n{context_text}\n\nQuestion: {query}"},
+        ],
+        response_format=QueryAgentOutput,
+    )
+    result: QueryAgentOutput = resp.choices[0].message.parsed
+
+    return {
+        "query_context": context,
+        "query_result": {
+            "action": result.action.value,
+            "target_node_id": result.target_node_id,
+            "rationale": result.rationale,
+        },
+        "stage": "querying",
+    }
+
+
+def route_query(state: MainState) -> str:
+    action = (state.get("query_result") or {}).get("action", "answered")
+    if action == "expand":
+        return "expand_query"
+    return "answer_query"
+
+
+async def answer_query_node(state: MainState) -> dict:
+    client = get_client()
+    context = state.get("query_context") or []
+    context_text = "\n\n".join(f"{n['label']}: {n.get('summary', '')}" for n in context[:3])
+    action = (state.get("query_result") or {}).get("action", "answered")
+
+    if action == "clarify":
+        synthesis = (state.get("query_result") or {}).get("rationale", "")
+    else:
+        resp = await client.chat.completions.create(
+            model=settings.cheap_model,
+            messages=[
+                {"role": "system", "content": "Synthesize a concise answer from the provided knowledge graph nodes."},
+                {"role": "user", "content": f"Context:\n{context_text}\n\nQuestion: {state.get('query')}"},
+            ],
+        )
+        synthesis = resp.choices[0].message.content
+
+    return {
+        "query_result": {
+            **(state.get("query_result") or {}),
+            "synthesis": synthesis,
+            "supporting_nodes": [{"id": n["id"], "label": n["label"], "summary": n.get("summary", "")} for n in context[:3]],
+        }
+    }
+
+
+async def expand_query_node(state: MainState) -> dict:
+    target_id = (state.get("query_result") or {}).get("target_node_id")
+    target_node = next((n for n in state["nodes"] if n["id"] == target_id), None)
+    if target_node is None:
+        return {}
+
+    target_layer_num = int(target_node.get("layer", "L2")[1:])
+    next_layer = f"L{target_layer_num + 1}"
+
+    pipeline_input: PipelineState = {
+        "concept": state["concept"],
+        "parent_id": target_node["id"],
+        "parent_label": target_node["label"],
+        "parent_summary": target_node.get("summary", ""),
+        "parent_edge_type": "explains",
+        "layer": next_layer,
+        "findings": [],
+        "expansion": None,
+        "result_nodes": [],
+        "result_edges": [],
+        "result_sources": [],
+    }
+    result = await pipeline_graph.ainvoke(pipeline_input)
+
+    new_node_ids = [n["id"] for n in result.get("result_nodes", [])]
+    return {
+        "nodes": result.get("result_nodes", []),
+        "edges": result.get("result_edges", []),
+        "sources": result.get("result_sources", []),
+        "query_result": {
+            **(state.get("query_result") or {}),
+            "new_node_ids": new_node_ids,
+        },
+    }
+
+
+async def reembed_node(state: MainState) -> dict:
+    client = get_client()
+    nodes = state["nodes"]
+    if not nodes:
+        return {}
+    summaries = [n.get("summary", "") for n in nodes]
+    resp = await client.embeddings.create(model=settings.embedding_model, input=summaries)
+    embeddings = {nodes[i]["id"]: resp.data[i].embedding for i in range(len(nodes))}
+    return {"node_embeddings": embeddings}
+
+
+@traced_node("pipeline")
+async def run_pipeline_node(state: PipelineState) -> dict:
+    """Invoke the pipeline subgraph for one Send payload and remap its
+    PipelineState outputs (``result_*``) onto the MainState channels
+    (``nodes``/``edges``/``sources``).
+
+    The compiled ``pipeline_graph`` cannot be added as a node directly: its
+    output keys (``result_nodes`` ...) do not exist on ``MainState``, so LangGraph
+    would silently drop them and no L2/L3 node would ever reach the main graph.
+    Returning plain lists here means ``merge_list`` appends them, so each parallel
+    Send accumulates its own children.
+    """
+    result = await pipeline_graph.ainvoke(state)
+    return {
+        "nodes": result.get("result_nodes", []),
+        "edges": result.get("result_edges", []),
+        "sources": result.get("result_sources", []),
+    }
+
+
+@traced_node("reconcile", capture_input=False, capture_output=False)
+async def reconcile_main_node(state: MainState) -> dict:
+    """Wrap ``reconcile_node``, emitting ``Replace`` so the corrected (post-merge)
+    lists overwrite the accumulated channels instead of appending to them."""
+    update = await reconcile_node(state)
+    wrapped: dict = {}
+    for key in ("nodes", "edges", "sources"):
+        if key in update:
+            wrapped[key] = Replace(update[key])
+    return wrapped
+
+
+@traced_node("postprocess", capture_input=False, capture_output=False)
+def postprocess_main_node(state: MainState) -> dict:
+    """Wrap ``postprocess_node``, emitting ``Replace`` for the final canonical
+    (deduped / citation-collapsed) lists."""
+    update = postprocess_node(state)
+    return {
+        "nodes": Replace(update.get("nodes", [])),
+        "edges": Replace(update.get("edges", [])),
+        "sources": Replace(update.get("sources", [])),
+    }
+
+
+def build_graph():
+    builder = StateGraph(MainState)
+
+    builder.add_node("initialize", initialize_node)
+    builder.add_node("pipeline_subgraph", run_pipeline_node)
+    builder.add_node("reconcile", reconcile_main_node)
+    builder.add_node("advance_layer", advance_layer_node)
+    builder.add_node("postprocess", postprocess_main_node)
+    builder.add_node("precompute_embeddings", precompute_embeddings_node)
+    builder.add_node("build_complete", build_complete_node)
+    builder.add_node("classify_query", classify_query_node)
+    builder.add_node("answer_query", answer_query_node)
+    builder.add_node("expand_query", expand_query_node)
+    builder.add_node("reembed", reembed_node)
+
+    builder.add_edge(START, "initialize")
+    # _make_sends returns list[Send] — LangGraph dispatches all in parallel, joins at reconcile
+    builder.add_conditional_edges("initialize", _make_sends, ["pipeline_subgraph"])
+    builder.add_edge("pipeline_subgraph", "reconcile")
+    builder.add_edge("reconcile", "advance_layer")
+    # route_advance_layer returns list[Send] (loop) or "postprocess" (exit)
+    builder.add_conditional_edges("advance_layer", route_advance_layer, ["pipeline_subgraph", "postprocess"])
+    builder.add_edge("postprocess", "precompute_embeddings")
+    builder.add_edge("precompute_embeddings", "build_complete")
+    builder.add_edge("build_complete", "classify_query")
+    builder.add_conditional_edges("classify_query", route_query, {
+        "answer_query": "answer_query",
+        "expand_query": "expand_query",
+    })
+    builder.add_edge("answer_query", "build_complete")
+    builder.add_edge("expand_query", "reembed")
+    builder.add_edge("reembed", "build_complete")
+
+    checkpointer = MemorySaver()
+    # build_complete's dynamic interrupt() is the single park point between queries:
+    # it both suspends the graph and receives the question via Command(resume={"query": ...}).
+    # A static interrupt_before=["classify_query"] would re-park the graph a second time
+    # after resume but before classify_query runs, so a single POST /query would return an
+    # empty query_result. See tests/test_build_query_flow.py.
+    return builder.compile(checkpointer=checkpointer)
+
+
+compiled_graph = build_graph()

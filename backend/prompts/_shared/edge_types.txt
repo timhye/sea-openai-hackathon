@@ -1,9 +1,0 @@
-Edge types:
-- requires: a prerequisite or dependency relation.
-- motivates: a problem, constraint, or context that explains why something exists.
-- explains: a mechanism or internal account of how something works.
-- limits: a caveat, failure mode, boundary condition, or misuse risk.
-- applies_to: a use case or deployment setting.
-- compares_with: an alternative or neighboring concept.
-
-Use part_of only for deterministic parent-child hierarchy edges. Do not emit part_of from the expansion agent.

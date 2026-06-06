@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>MA-KDS — live build (debug)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 1.5rem; color: #1a1a1a; }
+    h1 { font-size: 1.1rem; }
+    #controls { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: 1rem; }
+    input, select, button { padding: .4rem .6rem; font-size: .9rem; }
+    #status { font-weight: 600; margin: .5rem 0; color: #0a58ca; }
+    #layout { display: flex; gap: 2rem; align-items: flex-start; }
+    .layer { margin-bottom: .75rem; }
+    .layer h3 { margin: 0 0 .25rem; font-size: .8rem; color: #666; text-transform: uppercase; }
+    .node { padding: .3rem .5rem; margin: .2rem 0; border-left: 3px solid #0a58ca; background: #f4f7ff;
+            border-radius: 3px; font-size: .85rem; transition: background .4s; }
+    .node.flash { background: #fff3cd; }
+    .node small { color: #777; }
+    #answer { max-width: 28rem; }
+    #log { font-family: monospace; font-size: .72rem; color: #555; max-height: 60vh; overflow:auto;
+           background:#fafafa; border:1px solid #eee; padding:.5rem; width: 26rem; }
+    .q { margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>MA-KDS — live build stream (placeholder consumer)</h1>
+
+  <div id="controls">
+    <input id="concept" value="FlashAttention" placeholder="concept" />
+    <select id="familiarity">
+      <option value="know_name" selected>know_name</option>
+      <option value="never_heard">never_heard</option>
+      <option value="use_it">use_it</option>
+      <option value="fairly_deep">fairly_deep</option>
+    </select>
+    <button id="build">Build</button>
+    <span id="runid"></span>
+  </div>
+
+  <div id="status">idle</div>
+
+  <div class="q">
+    <input id="question" size="40" placeholder="ask a follow-up question…" />
+    <button id="ask" disabled>Ask</button>
+    <div id="answer"></div>
+  </div>
+
+  <div id="layout">
+    <div id="graph"></div>
+    <div id="log"></div>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let runId = null;
+const nodes = new Map();      // id -> node
+const layers = ["L0", "L1", "L2", "L3"];
+
+function log(msg) {
+  const el = $("log");
+  el.textContent = msg + "\n" + el.textContent;
+}
+
+function render() {
+  const graph = $("graph");
+  graph.innerHTML = "";
+  for (const layer of layers) {
+    const inLayer = [...nodes.values()].filter((n) => (n.layer || "?") === layer);
+    if (!inLayer.length) continue;
+    const box = document.createElement("div");
+    box.className = "layer";
+    box.innerHTML = `<h3>${layer} (${inLayer.length})</h3>`;
+    for (const n of inLayer) {
+      const div = document.createElement("div");
+      div.className = "node flash";
+      div.dataset.id = n.id;
+      div.innerHTML = `${n.label || n.id} <small>${(n.summary || "").slice(0, 60)}</small>`;
+      box.appendChild(div);
+      setTimeout(() => div.classList.remove("flash"), 600);
+    }
+    graph.appendChild(box);
+  }
+}
+
+function applyEvent(ev) {
+  log(`#${ev.seq} ${ev.type} ${ev.phase || ""} ${ev.layer || ""}`);
+  switch (ev.type) {
+    case "snapshot":
+      nodes.clear();
+      (ev.data.nodes || []).forEach((n) => nodes.set(n.id, n));
+      render();
+      break;
+    case "node_added":
+      nodes.set(ev.data.id, ev.data);
+      render();
+      break;
+    case "node_updated":
+      if (nodes.has(ev.data.id)) { Object.assign(nodes.get(ev.data.id), ev.data); render(); }
+      break;
+    case "node_removed":
+      nodes.delete(ev.data.id);
+      render();
+      break;
+    case "stage":
+      $("status").textContent = "stage: " + ev.data.stage;
+      break;
+    case "complete":
+      $("status").textContent = "complete — ready for queries";
+      $("ask").disabled = false;
+      break;
+    case "error":
+      $("status").textContent = "error: " + ev.data.message;
+      break;
+  }
+}
+
+$("build").onclick = async () => {
+  nodes.clear(); render(); $("log").textContent = ""; $("answer").textContent = "";
+  $("status").textContent = "starting…";
+  const resp = await fetch("/run", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ concept: $("concept").value, familiarity: $("familiarity").value }),
+  });
+  runId = (await resp.json()).run_id;
+  $("runid").textContent = "run_id: " + runId;
+  const es = new EventSource(`/run/${runId}/stream`);
+  es.onmessage = (m) => applyEvent(JSON.parse(m.data));
+  es.onerror = () => log("SSE connection closed/error");
+};
+
+$("ask").onclick = async () => {
+  if (!runId) return;
+  $("answer").textContent = "thinking…";
+  const resp = await fetch("/query", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ run_id: runId, question: $("question").value }),
+  });
+  const data = await resp.json();
+  $("answer").textContent = data.synthesis || data.rationale || JSON.stringify(data);
+};
+</script>
+</body>
+</html>

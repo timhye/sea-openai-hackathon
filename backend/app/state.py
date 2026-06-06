@@ -1,52 +1,55 @@
 from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, TypedDict
 
 
-@dataclass(frozen=True)
+@dataclass
 class Replace:
-    """Reducer update that replaces a list channel."""
+    """Channel update that replaces the accumulated list wholesale instead of
+    appending. The parallel pipeline fan-out relies on append semantics (every
+    Send contributes its own children), but cleanup nodes (reconcile, postprocess)
+    emit the full *canonical* list and must overwrite — an append-only reducer
+    cannot express the node removals those passes perform.
+    """
+    items: list
 
-    items: list[dict[str, Any]]
 
+def merge_list(existing: list | None, update):
+    """Reducer for accumulating list channels.
 
-def merge_list(
-    existing: list[dict[str, Any]] | None,
-    update: list[dict[str, Any]] | Replace | None,
-) -> list[dict[str, Any]]:
-    """Merge LangGraph list channel updates."""
+    - A plain list is appended (parallel fan-out: each branch adds its slice).
+    - A ``Replace(items)`` overwrites the channel with ``items`` (cleanup passes).
+    """
     if isinstance(update, Replace):
         return list(update.items)
-    return [*(existing or []), *(update or [])]
+    return (existing or []) + (update or [])
 
 
-class MainState(TypedDict, total=False):
+class MainState(TypedDict):
     concept: str
     familiarity: str
     max_depth: int
     current_layer: int
-    nodes: Annotated[list[dict[str, Any]], merge_list]
-    edges: Annotated[list[dict[str, Any]], merge_list]
-    sources: Annotated[list[dict[str, Any]], merge_list]
-    bfs_candidates: list[dict[str, Any]]
+    nodes: Annotated[list[dict], merge_list]
+    edges: Annotated[list[dict], merge_list]
+    sources: Annotated[list[dict], merge_list]
+    bfs_candidates: list[dict]
     node_embeddings: dict[str, list[float]]
     stage: str
     query: str | None
-    query_context: list[dict[str, Any]] | None
-    query_result: dict[str, Any] | None
-    query_history: Annotated[list[dict[str, Any]], merge_list]
+    query_context: list[dict] | None
+    query_result: dict | None
 
 
-class PipelineState(TypedDict, total=False):
+class PipelineState(TypedDict):
     concept: str
     parent_id: str
     parent_label: str
     parent_summary: str
     parent_edge_type: str
     layer: str
-    findings: list[dict[str, Any]]
-    expansion: dict[str, Any] | None
-    result_nodes: list[dict[str, Any]]
-    result_edges: list[dict[str, Any]]
-    result_sources: list[dict[str, Any]]
+    findings: list[dict]
+    expansion: dict | None
+    result_nodes: list[dict]
+    result_edges: list[dict]
+    result_sources: list[dict]

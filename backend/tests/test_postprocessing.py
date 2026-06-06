@@ -1,139 +1,107 @@
-from __future__ import annotations
-
-from app.postprocessing import (
-    collapse_citations,
-    dedup_nodes,
-    insert_target_edges,
-    normalize_label,
-    postprocess_graph,
-)
+from app.postprocessing import collapse_citations, dedup_edges, dedup_nodes, insert_target_edges
 
 
-def test_normalize_label_is_conservative_but_case_insensitive() -> None:
-    assert normalize_label("Flash-Attention!") == "flash attention"
-
-
-def test_collapse_citations_deduplicates_by_url_and_renumbers() -> None:
+def test_collapse_citations_deduplicates_by_url():
     sources = [
-        {"local_id": 10, "title": "A", "url": "https://a.test/", "publisher": "P"},
-        {"local_id": 11, "title": "A copy", "url": "https://a.test", "publisher": "P"},
-        {"local_id": 12, "title": "B", "url": "https://b.test", "publisher": "P"},
+        {"local_id": 1, "url": "https://a.com", "title": "A", "publisher": "P"},
+        {"local_id": 2, "url": "https://b.com", "title": "B", "publisher": "P"},
+        {"local_id": 3, "url": "https://a.com", "title": "A dup", "publisher": "P"},
     ]
-
     result = collapse_citations(sources)
+    urls = [s["url"] for s in result]
+    assert len(urls) == len(set(urls))
+    assert len(result) == 2
 
-    assert [source["local_id"] for source in result] == [1, 2]
-    assert [source["url"] for source in result] == ["https://a.test/", "https://b.test"]
 
-
-def test_dedup_nodes_merges_sources_and_keeps_stronger_support() -> None:
-    nodes = [
-        {
-            "id": "a",
-            "label": "Online Softmax",
-            "layer": "L2",
-            "sources": [{"local_id": 1, "title": "A", "url": "https://a.test", "publisher": "P"}],
-            "source_ids": [1],
-            "support_level": "weak",
-        },
-        {
-            "id": "b",
-            "label": "online-softmax",
-            "layer": "L2",
-            "sources": [{"local_id": 2, "title": "B", "url": "https://b.test", "publisher": "P"}],
-            "source_ids": [2],
-            "support_level": "strong",
-        },
+def test_collapse_citations_renumbers_from_one():
+    sources = [
+        {"local_id": 99, "url": "https://a.com", "title": "A", "publisher": "P"},
+        {"local_id": 7, "url": "https://b.com", "title": "B", "publisher": "P"},
     ]
-
-    result, id_map = dedup_nodes(nodes)
-
-    assert len(result) == 1
-    assert id_map == {"b": "a"}
-    assert result[0]["support_level"] == "strong"
-    assert {source["url"] for source in result[0]["sources"]} == {
-        "https://a.test",
-        "https://b.test",
-    }
+    result = collapse_citations(sources)
+    ids = [s["local_id"] for s in result]
+    assert ids == [1, 2]
 
 
-def test_insert_target_edges_repairs_missing_l1_edges() -> None:
+def test_dedup_nodes_removes_exact_label_duplicates():
+    nodes = [
+        {"id": "a", "label": "Tiling", "layer": "L2"},
+        {"id": "b", "label": "Tiling", "layer": "L2"},
+        {"id": "c", "label": "Online Softmax", "layer": "L2"},
+    ]
+    result, _ = dedup_nodes(nodes)
+    labels = [n["label"] for n in result]
+    assert labels.count("Tiling") == 1
+    assert len(result) == 2
+
+
+def test_dedup_nodes_keeps_first_occurrence():
+    nodes = [
+        {"id": "first", "label": "Tiling", "layer": "L2"},
+        {"id": "second", "label": "Tiling", "layer": "L2"},
+    ]
+    result, _ = dedup_nodes(nodes)
+    assert result[0]["id"] == "first"
+
+
+def test_dedup_nodes_returns_id_map_for_removed():
+    nodes = [
+        {"id": "first", "label": "Tiling", "layer": "L2"},
+        {"id": "second", "label": "Tiling", "layer": "L2"},
+    ]
+    _, id_map = dedup_nodes(nodes)
+    assert id_map["second"] == "first"
+
+
+def test_insert_target_edges_adds_l1_to_l0():
     nodes = [
         {"id": "flashattention", "label": "FlashAttention", "layer": "L0"},
-        {
-            "id": "prerequisites",
-            "label": "Prerequisites",
-            "layer": "L1",
-            "edge_type": "requires",
-        },
+        {"id": "mechanism", "label": "Mechanism", "layer": "L1"},
+        {"id": "prerequisites", "label": "Prerequisites", "layer": "L1"},
     ]
-
-    edges = insert_target_edges(nodes, [])
-
-    assert edges[0]["source"] == "prerequisites"
-    assert edges[0]["target"] == "flashattention"
-    assert edges[0]["type"] == "requires"
-
-
-def test_postprocess_graph_remaps_edges_after_node_dedup() -> None:
-    state = {
-        "nodes": [
-            {"id": "target", "label": "Target", "layer": "L0", "sources": [], "source_ids": []},
-            {
-                "id": "a",
-                "label": "Online Softmax",
-                "layer": "L2",
-                "sources": [{"local_id": 1, "title": "A", "url": "https://a.test", "publisher": "P"}],
-                "source_ids": [1],
-            },
-            {
-                "id": "b",
-                "label": "online-softmax",
-                "layer": "L2",
-                "sources": [{"local_id": 2, "title": "B", "url": "https://b.test", "publisher": "P"}],
-                "source_ids": [2],
-            },
-        ],
-        "edges": [
-            {
-                "source": "b",
-                "target": "target",
-                "type": "explains",
-                "reason": "Relation.",
-                "support_level": "moderate",
-                "source_ids": [2],
-            }
-        ],
-        "sources": [],
-    }
-
-    result = postprocess_graph(state)
-
-    assert {node["id"] for node in result["nodes"]} == {"target", "a"}
-    assert result["edges"][0]["source"] == "a"
-    assert result["edges"][0]["target"] == "target"
-    assert [source["local_id"] for source in result["sources"]] == [1, 2]
+    edges = []
+    result = insert_target_edges(nodes, edges)
+    targets = {e["target"] for e in result}
+    assert "flashattention" in targets
+    assert len(result) == 2
 
 
-def test_postprocess_graph_drops_edges_to_removed_self_loops() -> None:
-    state = {
-        "nodes": [
-            {"id": "a", "label": "Tiling", "layer": "L2", "sources": [], "source_ids": []},
-            {"id": "b", "label": "tiling", "layer": "L2", "sources": [], "source_ids": []},
-        ],
-        "edges": [
-            {
-                "source": "a",
-                "target": "b",
-                "type": "compares_with",
-                "reason": "Duplicate.",
-                "support_level": "weak",
-                "source_ids": [],
-            }
-        ],
-        "sources": [],
-    }
+def test_dedup_edges_removes_duplicate_triples():
+    edges = [
+        {"source": "a", "target": "b", "type": "part_of", "label": "part_of", "reason": "r1", "support_level": "strong"},
+        {"source": "a", "target": "b", "type": "part_of", "label": "part_of", "reason": "r2", "support_level": "weak"},
+        {"source": "a", "target": "b", "type": "explains", "label": "explains", "reason": "r3", "support_level": "moderate"},
+    ]
+    result = dedup_edges(edges)
+    assert len(result) == 2
+    assert result[0]["reason"] == "r1"
 
-    result = postprocess_graph(state)
 
-    assert result["edges"] == []
+def test_insert_target_edges_uses_part_of():
+    nodes = [
+        {"id": "flashattention", "label": "FlashAttention", "layer": "L0"},
+        {"id": "prerequisites", "label": "Prerequisites", "layer": "L1"},
+        {"id": "failure_modes", "label": "Failure Modes", "layer": "L1"},
+    ]
+    result = insert_target_edges(nodes, [])
+    types = {e["source"]: e["type"] for e in result}
+    assert types["prerequisites"] == "part_of"
+    assert types["failure_modes"] == "part_of"
+
+
+def test_insert_target_edges_adds_part_of_even_when_semantic_edge_exists():
+    nodes = [
+        {"id": "flashattention", "label": "FlashAttention", "layer": "L0"},
+        {"id": "mechanism", "label": "Mechanism", "layer": "L1"},
+    ]
+    existing = [{
+        "source": "mechanism",
+        "target": "flashattention",
+        "type": "explains",
+        "label": "explains",
+        "reason": "semantic note",
+        "support_level": "strong",
+    }]
+    result = insert_target_edges(nodes, existing)
+    types = {e["type"] for e in result}
+    assert types == {"explains", "part_of"}

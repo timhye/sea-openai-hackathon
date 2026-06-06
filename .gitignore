@@ -3,8 +3,13 @@
 !.env.example
 
 __pycache__/
+*.pyc
+*.pyo
 *.py[cod]
 .pytest_cache/
+.venv/
+venv/
+*.egg-info/
 .mypy_cache/
 .ruff_cache/
 .coverage
@@ -13,7 +18,12 @@ htmlcov/
 node_modules/
 dist/
 build/
+frontend/.next/
+frontend/playwright-report/
+frontend/test-results/
 
 .DS_Store
 Thumbs.db
+.sourcegraph/
+graphify-out/
 *.md

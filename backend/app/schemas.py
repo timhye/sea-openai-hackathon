@@ -1,8 +1,7 @@
 from __future__ import annotations
-
 from enum import Enum
-
-from pydantic import BaseModel, Field, field_validator
+from typing import Optional
+from pydantic import BaseModel
 
 
 class Familiarity(str, Enum):
@@ -19,13 +18,13 @@ class SupportLevel(str, Enum):
 
 
 class EdgeType(str, Enum):
+    part_of = "part_of"
     requires = "requires"
     motivates = "motivates"
     explains = "explains"
     limits = "limits"
     applies_to = "applies_to"
     compares_with = "compares_with"
-    part_of = "part_of"
 
 
 class NodeLayer(str, Enum):
@@ -42,9 +41,9 @@ class ContinueSignal(str, Enum):
 
 
 class BranchPriority(str, Enum):
-    high = "high"
-    medium = "medium"
-    low = "low"
+    high = "high"  # rich subtopic, strong sources, clear child concepts exist
+    medium = "medium"  # some expansion potential, moderate depth available
+    low = "low"  # approaching atomic, limited expansion value
 
 
 class QueryAction(str, Enum):
@@ -54,7 +53,7 @@ class QueryAction(str, Enum):
 
 
 class Source(BaseModel):
-    local_id: int = Field(ge=1)
+    local_id: int
     title: str
     url: str
     publisher: str
@@ -63,19 +62,19 @@ class Source(BaseModel):
 class ResearchFinding(BaseModel):
     label: str
     summary: str
-    sources: list[Source] = Field(default_factory=list)
+    sources: list[Source]
 
 
 class ResearchOutput(BaseModel):
-    findings: list[ResearchFinding] = Field(default_factory=list)
+    findings: list[ResearchFinding]
 
 
 class ExpansionNode(BaseModel):
     id: str
     label: str
     summary: str
-    sources: list[Source] = Field(default_factory=list)
-    support_level: SupportLevel = SupportLevel.moderate
+    sources: list[Source]
+    support_level: SupportLevel
     layer: str
 
 
@@ -84,23 +83,15 @@ class ExpansionEdge(BaseModel):
     target: str
     type: EdgeType
     reason: str
-    support_level: SupportLevel = SupportLevel.moderate
+    support_level: SupportLevel
 
 
 class ExpansionOutput(BaseModel):
-    child_nodes: list[ExpansionNode] = Field(default_factory=list)
-    edges: list[ExpansionEdge] = Field(default_factory=list)
+    child_nodes: list[ExpansionNode]
+    edges: list[ExpansionEdge]
     continue_signal: ContinueSignal
     branch_priority: BranchPriority
     rationale: str
-
-    @field_validator("child_nodes")
-    @classmethod
-    def unique_child_ids(cls, nodes: list[ExpansionNode]) -> list[ExpansionNode]:
-        ids = [node.id for node in nodes]
-        if len(ids) != len(set(ids)):
-            raise ValueError("child node ids must be unique")
-        return nodes
 
 
 class LinkerMerge(BaseModel):
@@ -116,8 +107,8 @@ class LinkerAdditionalParent(BaseModel):
 
 
 class LinkerOutput(BaseModel):
-    merges: list[LinkerMerge] = Field(default_factory=list)
-    additional_parents: list[LinkerAdditionalParent] = Field(default_factory=list)
+    merges: list[LinkerMerge]
+    additional_parents: list[LinkerAdditionalParent]
 
 
 class GraphNode(BaseModel):
@@ -125,37 +116,36 @@ class GraphNode(BaseModel):
     label: str
     layer: str
     summary: str
-    source_ids: list[int] = Field(default_factory=list)
-    support_level: SupportLevel = SupportLevel.moderate
-    parent_id: str | None = None
-    edge_type: EdgeType | None = None
-    continue_signal: ContinueSignal | None = None
-    branch_priority: BranchPriority | None = None
+    source_ids: list[int]
+    support_level: SupportLevel
+    parent_id: Optional[str] = None
 
 
 class GraphEdge(BaseModel):
     source: str
     target: str
     type: EdgeType
-    label: str = ""
+    label: str
     reason: str
-    support_level: SupportLevel = SupportLevel.moderate
-    source_ids: list[int] = Field(default_factory=list)
+    support_level: SupportLevel
 
 
 class GraphSnapshot(BaseModel):
-    nodes: list[GraphNode] = Field(default_factory=list)
-    edges: list[GraphEdge] = Field(default_factory=list)
-    sources: list[Source] = Field(default_factory=list)
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    sources: list[Source]
 
 
-class GraphJson(GraphSnapshot):
+class GraphJson(BaseModel):
     run_id: str
     concept: str
     familiarity: Familiarity
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    sources: list[Source]
 
 
 class QueryAgentOutput(BaseModel):
     action: QueryAction
-    target_node_id: str | None = None
+    target_node_id: Optional[str] = None
     rationale: str
