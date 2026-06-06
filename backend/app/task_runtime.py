@@ -5,15 +5,19 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
+from app.agents.base import traced_task_run, update_current_trace_metadata
 from app.agents.execution_planner import ExecutionPlanner, PlannerOutput
 from app.task_schemas import (
     ApprovalRequest,
     ExecutionArtifact,
     ExecutionPlan,
     StepStatus,
+    TaskDebugInfo,
+    TaskPromptSource,
     TaskResult,
     TaskRunSnapshot,
     TaskStatus,
+    TaskTraceMetadata,
     ToolSelection,
 )
 from app.task_snapshot_graph import compiled_task_snapshot_graph
@@ -55,6 +59,53 @@ class TaskRunRecord:
             result=self.result,
             missing_capabilities=self.planner_output.missing_capabilities,
             errors=self.errors,
+            debug=self.debug_info(),
+        )
+
+    def trace_name(self) -> str:
+        return "task_run"
+
+    def trace_metadata(self) -> TaskTraceMetadata:
+        return TaskTraceMetadata(
+            run_id=self.run_id,
+            selected_tool_ids=[
+                selection.tool_id for selection in self.planner_output.selected_tools
+            ],
+            approval_count=len(self.approvals),
+            artifact_count=len(self.artifacts),
+            final_status=self.status,
+        )
+
+    def debug_info(self) -> TaskDebugInfo:
+        return TaskDebugInfo(
+            trace_name=self.trace_name(),
+            prompt_source=TaskPromptSource(
+                type="inline",
+                label="ExecutionPlanner deterministic planner",
+            ),
+            planner_rationale=self.plan.rationale if self.plan else "",
+            selected_tools=self.planner_output.selected_tools,
+            step_logs=[
+                {
+                    "step_id": step.id,
+                    "span_name": "execute_step",
+                    "message": f"{step.title}: {step.status.value}.",
+                    "status": step.status,
+                    "metadata": {
+                        "tool_id": step.tool_id,
+                        "requires_approval": step.requires_approval,
+                    },
+                }
+                for step in (self.plan.steps if self.plan else [])
+            ],
+            errors=[
+                {
+                    "step_id": error.get("step_id"),
+                    "message": "Step failed. See task errors for user-facing details.",
+                }
+                for error in self.errors
+            ],
+            metadata=self.trace_metadata(),
         )
 
     @classmethod
@@ -133,34 +184,60 @@ class TaskRunStore:
         selected_tools: list[ToolSelection] | None = None,
     ) -> TaskRunRecord:
         run_id = str(uuid4())
-        planner_output = self.planner.plan(task, selected_tools)
-        record = TaskRunRecord(
-            run_id=run_id,
-            task=task,
-            planner_output=planner_output,
-            status=TaskStatus.planning,
-            plan=planner_output.plan,
-        )
-        self._runs[run_id] = record
 
-        if planner_output.missing_capabilities:
-            record.status = TaskStatus.failed
-            record.errors = [
-                {
-                    "message": "Missing required capability.",
-                    "capabilities": planner_output.missing_capabilities,
-                }
-            ]
-            self._emit(record, "task_failed", {
-                "status": record.status.value,
-                "errors": record.errors,
-            })
+        async def _create():
+            planner_output = self.planner.plan(task, selected_tools)
+            record = TaskRunRecord(
+                run_id=run_id,
+                task=task,
+                planner_output=planner_output,
+                status=TaskStatus.planning,
+                plan=planner_output.plan,
+            )
+            self._runs[run_id] = record
+
+            if planner_output.missing_capabilities:
+                record.status = TaskStatus.failed
+                record.errors = [
+                    {
+                        "message": "Missing required capability.",
+                        "capabilities": planner_output.missing_capabilities,
+                    }
+                ]
+                self._emit(record, "debug_updated", record.debug_info().model_dump(mode="json"))
+                self._emit(record, "task_failed", {
+                    "status": record.status.value,
+                    "errors": record.errors,
+                })
+                await self._persist(record)
+                update_current_trace_metadata(
+                    name=record.trace_name(),
+                    thread_id=record.run_id,
+                    metadata=record.trace_metadata().model_dump(mode="json"),
+                )
+                return record
+
+            await self._dispatch(record)
             await self._persist(record)
+            update_current_trace_metadata(
+                name=record.trace_name(),
+                thread_id=record.run_id,
+                metadata=record.trace_metadata().model_dump(mode="json"),
+            )
             return record
 
-        await self._dispatch(record)
-        await self._persist(record)
-        return record
+        return await traced_task_run(
+            _create,
+            trace_name="task_run",
+            run_id=run_id,
+            metadata={
+                "run_id": run_id,
+                "selected_tool_ids": [],
+                "approval_count": 0,
+                "artifact_count": 0,
+                "final_status": TaskStatus.received.value,
+            },
+        )
 
     def get(self, run_id: str) -> TaskRunRecord | None:
         record = self._runs.get(run_id)
@@ -181,40 +258,59 @@ class TaskRunStore:
         approval_id: str,
         decision: str,
     ) -> TaskRunRecord:
-        record = self.get(run_id)
-        if record is None:
-            raise KeyError(run_id)
-        approval = next(
-            (approval for approval in record.approvals if approval.id == approval_id),
-            None,
-        )
-        if approval is None:
-            raise KeyError(approval_id)
-        if decision not in {"approved", "rejected"}:
-            raise ValueError("decision must be approved or rejected")
+        async def _message():
+            record = self.get(run_id)
+            if record is None:
+                raise KeyError(run_id)
+            approval = next(
+                (approval for approval in record.approvals if approval.id == approval_id),
+                None,
+            )
+            if approval is None:
+                raise KeyError(approval_id)
+            if decision not in {"approved", "rejected"}:
+                raise ValueError("decision must be approved or rejected")
 
-        approval.status = decision
-        self._emit(record, "approval_resolved", approval.model_dump(mode="json"))
+            approval.status = decision
+            self._emit(record, "approval_resolved", approval.model_dump(mode="json"))
 
-        if decision == "rejected":
-            record.rejected_step_ids.add(approval.step_id)
-            record.plan = mark_step_status(record.plan, approval.step_id, StepStatus.skipped)
-            record.status = TaskStatus.failed
-            record.errors = [
-                *record.errors,
-                {"step_id": approval.step_id, "message": "Approval rejected."},
-            ]
-            self._emit(record, "task_failed", {
-                "status": record.status.value,
-                "errors": record.errors,
-            })
+            if decision == "rejected":
+                record.rejected_step_ids.add(approval.step_id)
+                record.plan = mark_step_status(record.plan, approval.step_id, StepStatus.skipped)
+                record.status = TaskStatus.failed
+                record.errors = [
+                    *record.errors,
+                    {"step_id": approval.step_id, "message": "Approval rejected."},
+                ]
+                self._emit(record, "debug_updated", record.debug_info().model_dump(mode="json"))
+                self._emit(record, "task_failed", {
+                    "status": record.status.value,
+                    "errors": record.errors,
+                })
+                await self._persist(record)
+                update_current_trace_metadata(
+                    name="task_message",
+                    thread_id=record.run_id,
+                    metadata=record.trace_metadata().model_dump(mode="json"),
+                )
+                return record
+
+            record.approved_step_ids.add(approval.step_id)
+            await self._dispatch(record)
             await self._persist(record)
+            update_current_trace_metadata(
+                name="task_message",
+                thread_id=record.run_id,
+                metadata=record.trace_metadata().model_dump(mode="json"),
+            )
             return record
 
-        record.approved_step_ids.add(approval.step_id)
-        await self._dispatch(record)
-        await self._persist(record)
-        return record
+        return await traced_task_run(
+            _message,
+            trace_name="task_message",
+            run_id=run_id,
+            metadata={"run_id": run_id},
+        )
 
     async def stream(self, run_id: str):
         record = self.get(run_id)
@@ -282,6 +378,8 @@ class TaskRunStore:
 
         for artifact in result.artifacts:
             self._emit(record, "artifact_created", artifact.model_dump(mode="json"))
+
+        self._emit(record, "debug_updated", record.debug_info().model_dump(mode="json"))
 
         if record.status == TaskStatus.awaiting_approval:
             self._emit(record, "task_status", {"status": record.status.value})

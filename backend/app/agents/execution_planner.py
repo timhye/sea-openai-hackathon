@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from app.agents.base import traced_task_span
 from app.plan_validation import validate_execution_plan
 from app.task_schemas import (
     ExecutionPlan,
@@ -53,6 +54,7 @@ class ExecutionPlanner:
         )
 
 
+@traced_task_span("classify_intent")
 def capabilities_for_task(task: str) -> list[str]:
     text = task.lower()
     capabilities: list[str] = []
@@ -75,6 +77,7 @@ def capabilities_for_task(task: str) -> list[str]:
     return _dedupe(capabilities)
 
 
+@traced_task_span("select_tools")
 def select_tools(task: str, registry: ToolRegistry) -> list[ToolSelection]:
     selections: list[ToolSelection] = []
     for capability in capabilities_for_task(task):
@@ -94,6 +97,7 @@ def select_tools(task: str, registry: ToolRegistry) -> list[ToolSelection]:
     return selections
 
 
+@traced_task_span("build_plan")
 def build_plan(
     task: str,
     selected_tools: list[ToolSelection],
