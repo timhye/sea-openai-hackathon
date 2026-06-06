@@ -22,9 +22,9 @@ def format_sse(event: dict) -> str:
 
 
 class RunStream:
-    def __init__(self, run_id: str):
+    def __init__(self, run_id: str, translator: object | None = None):
         self.run_id = run_id
-        self.translator = GraphEventTranslator()
+        self.translator = translator or GraphEventTranslator()
         self._subscribers: list[asyncio.Queue] = []
         self._seq = 0
         self.done = False
@@ -67,8 +67,8 @@ class StreamRegistry:
     def __init__(self):
         self._runs: dict[str, RunStream] = {}
 
-    def create(self, run_id: str) -> RunStream:
-        rs = RunStream(run_id)
+    def create(self, run_id: str, *, translator: object | None = None) -> RunStream:
+        rs = RunStream(run_id, translator=translator)
         self._runs[run_id] = rs
         return rs
 
