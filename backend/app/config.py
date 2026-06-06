@@ -16,6 +16,12 @@ class Settings(BaseSettings):
     max_children_l2: int = 4
     max_children_l3: int = 3
     query_top_k: int = 5
+    semantic_link_max_candidates: int = 24
+    semantic_link_max_edges: int = 8
+    semantic_link_per_node_limit: int = 3
+    semantic_link_min_similarity: float = 0.72
+    checkpoint_backend: str = "memory"
+    checkpoint_path: str = "graphify-out/langgraph-checkpoints.sqlite"
 
     model_config = SettingsConfigDict(
         env_file=".env",

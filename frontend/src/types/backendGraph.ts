@@ -34,6 +34,7 @@ export interface BackendEdge {
   label?: string;
   reason?: string;
   support_level?: BackendSupportLevel;
+  source_ids?: number[];
 }
 
 export interface BackendGraphSnapshot {

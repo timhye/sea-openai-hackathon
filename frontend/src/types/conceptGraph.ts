@@ -35,6 +35,7 @@ export interface ConceptEdge {
   target: string;
   relation: ConceptRelationType;
   label?: string;
+  sourceIds?: number[];
 }
 
 export interface ConceptGraph {

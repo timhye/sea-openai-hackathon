@@ -1,14 +1,17 @@
 import math
+import sqlite3
+from pathlib import Path
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import interrupt, Send
 
-from app.agents.base import get_client, traced_node
+from app.agents.base import get_client, load_prompt, traced_node
 from app.config import settings
 from app.pipeline_graph import pipeline_graph
 from app.postprocessing import postprocess_node
 from app.reconciliation import reconcile_node
 from app.schemas import QueryAgentOutput
+from app.semantic_links import semantic_link_node
 from app.state import MainState, PipelineState, Replace
 
 
@@ -19,16 +22,6 @@ _L1_ANCHORS = [
     ("history", "History & Motivation"),
     ("applications", "Applications"),
 ]
-
-_CLASSIFY_PROMPT = (
-    "You are a query classification agent. Given context from a knowledge graph and a user question, "
-    "classify the question as: "
-    "'answered' — the graph already contains enough information to answer it, "
-    "'expand' — the graph is missing a concept needed to answer it (provide target_node_id of best parent), "
-    "'clarify' — the question is ambiguous or out of scope. "
-    "Return structured output."
-)
-
 
 def initialize_node(state: dict) -> dict:
     concept = state["concept"]
@@ -188,7 +181,7 @@ async def classify_query_node(state: MainState) -> dict:
     resp = await client.beta.chat.completions.parse(
         model=settings.cheap_model,
         messages=[
-            {"role": "system", "content": _CLASSIFY_PROMPT},
+            {"role": "system", "content": load_prompt("query", "v1_classify")},
             {"role": "user", "content": f"Graph context:\n{context_text}\n\nQuestion: {query}"},
         ],
         response_format=QueryAgentOutput,
@@ -225,7 +218,7 @@ async def answer_query_node(state: MainState) -> dict:
         resp = await client.chat.completions.create(
             model=settings.cheap_model,
             messages=[
-                {"role": "system", "content": "Synthesize a concise answer from the provided knowledge graph nodes."},
+                {"role": "system", "content": load_prompt("query", "v1_answer")},
                 {"role": "user", "content": f"Context:\n{context_text}\n\nQuestion: {state.get('query')}"},
             ],
         )
@@ -331,6 +324,20 @@ def postprocess_main_node(state: MainState) -> dict:
     }
 
 
+def _make_checkpointer():
+    backend = (settings.checkpoint_backend or "memory").lower()
+    if backend == "memory":
+        return MemorySaver()
+    if backend == "sqlite":
+        from langgraph.checkpoint.sqlite import SqliteSaver
+
+        path = Path(settings.checkpoint_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path), check_same_thread=False)
+        return SqliteSaver(conn)
+    raise ValueError(f"Unsupported checkpoint_backend: {settings.checkpoint_backend}")
+
+
 def build_graph():
     builder = StateGraph(MainState)
 
@@ -340,6 +347,7 @@ def build_graph():
     builder.add_node("advance_layer", advance_layer_node)
     builder.add_node("postprocess", postprocess_main_node)
     builder.add_node("precompute_embeddings", precompute_embeddings_node)
+    builder.add_node("semantic_links", semantic_link_node)
     builder.add_node("build_complete", build_complete_node)
     builder.add_node("classify_query", classify_query_node)
     builder.add_node("answer_query", answer_query_node)
@@ -354,7 +362,8 @@ def build_graph():
     # route_advance_layer returns list[Send] (loop) or "postprocess" (exit)
     builder.add_conditional_edges("advance_layer", route_advance_layer, ["pipeline_subgraph", "postprocess"])
     builder.add_edge("postprocess", "precompute_embeddings")
-    builder.add_edge("precompute_embeddings", "build_complete")
+    builder.add_edge("precompute_embeddings", "semantic_links")
+    builder.add_edge("semantic_links", "build_complete")
     builder.add_edge("build_complete", "classify_query")
     builder.add_conditional_edges("classify_query", route_query, {
         "answer_query": "answer_query",
@@ -362,9 +371,9 @@ def build_graph():
     })
     builder.add_edge("answer_query", "build_complete")
     builder.add_edge("expand_query", "reembed")
-    builder.add_edge("reembed", "build_complete")
+    builder.add_edge("reembed", "semantic_links")
 
-    checkpointer = MemorySaver()
+    checkpointer = _make_checkpointer()
     # build_complete's dynamic interrupt() is the single park point between queries:
     # it both suspends the graph and receives the question via Command(resume={"query": ...}).
     # A static interrupt_before=["classify_query"] would re-park the graph a second time

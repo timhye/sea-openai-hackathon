@@ -1,3 +1,8 @@
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+from langgraph.graph import StateGraph, START, END
+
 from app.graph import (
     initialize_node,
     advance_layer_node,
@@ -5,6 +10,7 @@ from app.graph import (
     bfs_score,
     build_graph,
 )
+from app.schemas import QueryAction, QueryAgentOutput
 
 
 def _base_main_state(**overrides):
@@ -25,6 +31,22 @@ def _base_main_state(**overrides):
     }
     state.update(overrides)
     return state
+
+
+def _mock_parse_response(parsed_obj):
+    choice = MagicMock()
+    choice.message.parsed = parsed_obj
+    resp = MagicMock()
+    resp.choices = [choice]
+    return resp
+
+
+def _mock_chat_response(content: str):
+    choice = MagicMock()
+    choice.message.content = content
+    resp = MagicMock()
+    resp.choices = [choice]
+    return resp
 
 
 def test_initialize_creates_l0_and_l1():
@@ -115,6 +137,106 @@ def test_build_graph_compiles():
     node_names = set(graph.get_graph().nodes)
     for expected in (
         "initialize", "pipeline_subgraph", "reconcile", "advance_layer",
-        "postprocess", "build_complete", "classify_query",
+        "postprocess", "precompute_embeddings", "semantic_links",
+        "build_complete", "classify_query",
     ):
         assert expected in node_names, f"missing node {expected!r} in compiled graph"
+
+
+def test_classify_query_loads_prompt_file(monkeypatch):
+    import app.graph as graph
+
+    prompts: list[tuple[str, str]] = []
+
+    def fake_load_prompt(agent: str, version: str) -> str:
+        prompts.append((agent, version))
+        return "CLASSIFY PROMPT FROM FILE"
+
+    mock_client = AsyncMock()
+    mock_client.embeddings.create = AsyncMock(
+        return_value=MagicMock(data=[MagicMock(embedding=[1.0, 0.0])])
+    )
+    parsed = QueryAgentOutput(
+        action=QueryAction.answered,
+        target_node_id=None,
+        rationale="Enough graph context.",
+    )
+    mock_client.beta.chat.completions.parse = AsyncMock(
+        return_value=_mock_parse_response(parsed)
+    )
+    monkeypatch.setattr(graph, "load_prompt", fake_load_prompt)
+    monkeypatch.setattr(graph, "get_client", lambda: mock_client)
+
+    result = asyncio.run(graph.classify_query_node(_base_main_state(
+        query="How does tiling work?",
+        nodes=[{"id": "tiling", "label": "Tiling", "summary": "Uses SRAM tiling."}],
+        node_embeddings={"tiling": [1.0, 0.0]},
+    )))
+
+    messages = mock_client.beta.chat.completions.parse.call_args.kwargs["messages"]
+    assert prompts == [("query", "v1_classify")]
+    assert messages[0]["content"] == "CLASSIFY PROMPT FROM FILE"
+    assert result["query_result"]["action"] == "answered"
+
+
+def test_answer_query_loads_prompt_file(monkeypatch):
+    import app.graph as graph
+
+    prompts: list[tuple[str, str]] = []
+
+    def fake_load_prompt(agent: str, version: str) -> str:
+        prompts.append((agent, version))
+        return "ANSWER PROMPT FROM FILE"
+
+    mock_client = AsyncMock()
+    mock_client.chat.completions.create = AsyncMock(
+        return_value=_mock_chat_response("Tiling reduces memory traffic.")
+    )
+    monkeypatch.setattr(graph, "load_prompt", fake_load_prompt)
+    monkeypatch.setattr(graph, "get_client", lambda: mock_client)
+
+    result = asyncio.run(graph.answer_query_node(_base_main_state(
+        query="How does it work?",
+        query_context=[
+            {"id": "tiling", "label": "Tiling", "summary": "Uses SRAM tiling."}
+        ],
+        query_result={"action": "answered"},
+    )))
+
+    messages = mock_client.chat.completions.create.call_args.kwargs["messages"]
+    assert prompts == [("query", "v1_answer")]
+    assert messages[0]["content"] == "ANSWER PROMPT FROM FILE"
+    assert result["query_result"]["synthesis"] == "Tiling reduces memory traffic."
+
+
+def test_make_checkpointer_defaults_to_memory(monkeypatch):
+    import app.graph as graph
+    from langgraph.checkpoint.memory import MemorySaver
+
+    monkeypatch.setattr(graph.settings, "checkpoint_backend", "memory", raising=False)
+
+    assert isinstance(graph._make_checkpointer(), MemorySaver)
+
+
+def test_sqlite_checkpointer_persists_across_reinstantiation(tmp_path, monkeypatch):
+    import app.graph as graph
+
+    checkpoint_path = tmp_path / "graph-checkpoints.sqlite"
+    monkeypatch.setattr(graph.settings, "checkpoint_backend", "sqlite", raising=False)
+    monkeypatch.setattr(graph.settings, "checkpoint_path", str(checkpoint_path), raising=False)
+
+    def _build_small_graph(checkpointer):
+        builder = StateGraph(dict)
+        builder.add_node("write", lambda state: {"value": state.get("value", 0) + 1})
+        builder.add_edge(START, "write")
+        builder.add_edge("write", END)
+        return builder.compile(checkpointer=checkpointer)
+
+    config = {"configurable": {"thread_id": "persisted-run"}}
+    first = _build_small_graph(graph._make_checkpointer())
+    first.invoke({"value": 41}, config)
+
+    second = _build_small_graph(graph._make_checkpointer())
+    snapshot = second.get_state(config)
+
+    assert snapshot.values["value"] == 42

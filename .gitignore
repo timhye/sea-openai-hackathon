@@ -27,3 +27,4 @@ Thumbs.db
 .sourcegraph/
 graphify-out/
 *.md
+!backend/prompts/semantic_links/v1.md

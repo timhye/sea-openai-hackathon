@@ -74,6 +74,45 @@ def test_map_results_tags_layer_and_parent():
     assert explains[0]["label"] == "explains"
 
 
+def test_map_results_preserves_expansion_edge_source_ids():
+    state = _base_state(
+        layer="L2",
+        parent_id="mechanism",
+        expansion={
+            "child_nodes": [
+                {
+                    "id": "tiling",
+                    "label": "Tiling",
+                    "summary": "SRAM.",
+                    "sources": [{"local_id": 1, "title": "T", "url": "u", "publisher": "p"}],
+                    "support_level": "strong",
+                    "layer": "L2",
+                }
+            ],
+            "edges": [
+                {
+                    "source": "tiling",
+                    "target": "mechanism",
+                    "type": "explains",
+                    "reason": "Cited by the source.",
+                    "support_level": "strong",
+                    "source_ids": [1],
+                }
+            ],
+            "continue_signal": "EXPAND_DEEPER",
+            "branch_priority": "high",
+            "rationale": "Rich.",
+            "merges": [],
+            "additional_parents": [],
+        },
+    )
+
+    result = map_results_node(state)
+
+    explains = [e for e in result["result_edges"] if e["type"] == "explains"]
+    assert explains[0]["source_ids"] == [1]
+
+
 def test_map_results_dedupes_duplicate_hierarchy_edge():
     state = _base_state(
         layer="L2",

@@ -63,3 +63,31 @@ test("adapter does not duplicate materialized hierarchy edges", () => {
     }),
   );
 });
+
+test("adapter preserves optional edge source ids", () => {
+  const graph = backendSnapshotToConceptGraph("run", "FlashAttention", {
+    ...baseSnapshot,
+    edges: [
+      {
+        source: "mechanism",
+        target: "flashattention",
+        type: "explains",
+        label: "explains",
+        reason: "Supported by source evidence.",
+        support_level: "strong",
+        source_ids: [1, 2],
+      },
+    ],
+    sources: [
+      { local_id: 1, title: "A", url: "https://a.example", publisher: "P" },
+      { local_id: 2, title: "B", url: "https://b.example", publisher: "P" },
+    ],
+  });
+
+  expect(graph.edges).toContainEqual(
+    expect.objectContaining({
+      id: "mechanism:explains:flashattention",
+      sourceIds: [1, 2],
+    }),
+  );
+});

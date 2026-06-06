@@ -6,11 +6,34 @@ def collapse_citations(sources: list[dict]) -> list[dict]:
     for src in sources:
         url = src["url"]
         if url not in seen_urls:
-            seen_urls[url] = src
+            seen_urls[url] = dict(src)
     unique = list(seen_urls.values())
     for i, src in enumerate(unique, start=1):
         src["local_id"] = i
     return unique
+
+
+def _source_id_map(original_sources: list[dict], collapsed_sources: list[dict]) -> dict[int, int]:
+    url_to_new_id = {src["url"]: src["local_id"] for src in collapsed_sources}
+    result: dict[int, int] = {}
+    for src in original_sources:
+        old_id = src.get("local_id")
+        url = src.get("url")
+        if isinstance(old_id, int) and url in url_to_new_id:
+            result[old_id] = url_to_new_id[url]
+    return result
+
+
+def _remap_source_ids(source_ids, id_map: dict[int, int]) -> list[int]:
+    remapped: list[int] = []
+    seen: set[int] = set()
+    for source_id in source_ids or []:
+        new_id = id_map.get(source_id)
+        if new_id is None or new_id in seen:
+            continue
+        remapped.append(new_id)
+        seen.add(new_id)
+    return remapped
 
 
 def dedup_nodes(nodes: list[dict]) -> tuple[list[dict], dict[str, str]]:
@@ -62,8 +85,10 @@ def insert_target_edges(nodes: list[dict], edges: list[dict]) -> list[dict]:
 
 
 def postprocess_node(state: dict) -> dict:
-    sources = collapse_citations(state.get("sources", []))
+    original_sources = state.get("sources", [])
+    sources = collapse_citations(original_sources)
     url_to_id: dict[str, int] = {s["url"]: s["local_id"] for s in sources}
+    source_id_map = _source_id_map(original_sources, sources)
 
     nodes, id_map = dedup_nodes(state.get("nodes", []))
     for node in nodes:
@@ -72,6 +97,8 @@ def postprocess_node(state: dict) -> dict:
             for src in node.get("sources", [])
             if src.get("url") in url_to_id
         ]
+        if "source_ids" in node:
+            node["source_ids"] = _remap_source_ids(node.get("source_ids"), source_id_map)
 
     kept_ids = {n["id"] for n in nodes}
     remapped_edges = []
@@ -79,7 +106,13 @@ def postprocess_node(state: dict) -> dict:
         src_id = id_map.get(edge["source"], edge["source"])
         tgt_id = id_map.get(edge["target"], edge["target"])
         if src_id in kept_ids and tgt_id in kept_ids:
-            remapped_edges.append({**edge, "source": src_id, "target": tgt_id})
+            remapped_edge = {**edge, "source": src_id, "target": tgt_id}
+            if "source_ids" in remapped_edge:
+                remapped_edge["source_ids"] = _remap_source_ids(
+                    remapped_edge.get("source_ids"),
+                    source_id_map,
+                )
+            remapped_edges.append(remapped_edge)
 
     edges = insert_target_edges(nodes, dedup_edges(remapped_edges))
     return {"sources": sources, "nodes": nodes, "edges": edges}
