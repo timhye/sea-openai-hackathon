@@ -81,6 +81,7 @@ const evidenceContext: BackendEvidenceContext = {
 test("adapter implies hierarchy edges from parent_id during streaming", () => {
   const graph = backendSnapshotToConceptGraph("run", "FlashAttention", baseSnapshot);
 
+  expect(graph.title).toBe("Concept Map");
   expect(graph.edges).toEqual([
     expect.objectContaining({
       source: "flashattention",

@@ -378,7 +378,7 @@ async def answer_query_node(state: MainState) -> dict:
             sources=state.get("sources", []),
             node_embeddings=state.get("node_embeddings", {}),
             selected_node_ids=selected_node_ids or None,
-            top_k=max(len(selected_node_ids), settings.query_top_k),
+            top_k=len(selected_node_ids) + settings.query_top_k,
             include_neighbors=action == "expand",
         )
     context = nodes_from_evidence(state.get("nodes") or context, evidence_context) or context

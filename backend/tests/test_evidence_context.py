@@ -125,6 +125,29 @@ def test_selected_nodes_can_build_initial_evidence_context_without_embeddings():
     assert evidence["flow"][0]["used_node_ids"] == ["flashattention", "mechanism"]
 
 
+def test_selected_follow_up_nodes_are_augmented_with_top_ranked_matches():
+    evidence = build_evidence_context(
+        query="How does SRAM tiling work?",
+        answer_mode="follow_up",
+        nodes=_nodes(),
+        edges=_edges(),
+        sources=_sources(),
+        selected_node_ids=["applications"],
+        node_embeddings={
+            "flashattention": [0.0, 1.0],
+            "mechanism": [1.0, 0.0],
+            "applications": [0.0, 0.2],
+        },
+        query_embedding=[1.0, 0.0],
+        top_k=2,
+        include_neighbors=False,
+    )
+
+    assert evidence["used_node_ids"] == ["applications", "mechanism"]
+    assert evidence["retrieved_nodes"][0]["relevance_reason"].startswith("Selected from")
+    assert evidence["retrieved_nodes"][1]["fusion_rank"] == 1
+
+
 def test_prompt_formatter_contains_structured_evidence_json():
     evidence = build_evidence_context(
         query="explain flash attention",
