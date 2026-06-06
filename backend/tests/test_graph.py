@@ -14,6 +14,7 @@ from app.graph import (
     route_advance_layer,
     bfs_score,
     build_graph,
+    synthesize_initial_answer_node,
     classify_query_node,
     route_query,
     answer_query_node,
@@ -34,6 +35,8 @@ def _base_main_state(**overrides):
         "bfs_candidates": [],
         "node_embeddings": {},
         "stage": "building",
+        "initial_question": None,
+        "initial_answer": None,
         "query": None,
         "query_context": None,
         "query_result": None,
@@ -324,10 +327,50 @@ def test_build_graph_compiles():
         "postprocess",
         "precompute_embeddings",
         "semantic_links",
+        "synthesize_initial_answer",
         "build_complete",
         "classify_query",
     ):
         assert expected in node_names, f"missing node {expected!r} in compiled graph"
+
+
+@pytest.mark.asyncio
+async def test_synthesize_initial_answer_uses_question_and_graph_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeQueryClient(chat_content="FlashAttention uses SRAM tiling.")
+    monkeypatch.setattr("app.graph.get_client", lambda: fake)
+
+    result = await synthesize_initial_answer_node(
+        _base_main_state(
+            concept="FlashAttention",
+            initial_question="explain flash attention",
+            nodes=_query_nodes(),
+        )
+    )
+
+    answer = result["initial_answer"]
+    assert answer["question"] == "explain flash attention"
+    assert answer["synthesis"] == "FlashAttention uses SRAM tiling."
+    assert answer["supporting_nodes"][0]["id"] == "flashattention"
+    user_prompt = fake.chat_messages[1]["content"]
+    assert "Question: explain flash attention" in user_prompt
+    assert "FlashAttention is an efficient attention algorithm." in user_prompt
+
+
+@pytest.mark.asyncio
+async def test_synthesize_initial_answer_does_not_rerun_existing_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeQueryClient(chat_content="Should not be called.")
+    monkeypatch.setattr("app.graph.get_client", lambda: fake)
+
+    result = await synthesize_initial_answer_node(
+        _base_main_state(initial_answer={"synthesis": "Already answered."})
+    )
+
+    assert result == {}
+    assert fake.chat_messages is None
 
 
 def test_classify_query_loads_prompt_file(monkeypatch):

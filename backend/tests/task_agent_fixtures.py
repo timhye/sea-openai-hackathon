@@ -3,15 +3,20 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.artifacts import artifacts_from_tool_output
 from app.task_schemas import (
     ApprovalRequest,
     ExecutionArtifact,
     ExecutionPlan,
     ExecutionStep,
     StepStatus,
+    TaskDebugInfo,
+    TaskPromptSource,
     TaskResult,
     TaskStatus,
+    TaskTraceMetadata,
     ToolRiskLevel,
+    ToolSelection,
 )
 from app.tools.mock_tools import register_mock_tools
 from app.tools.registry import ToolRegistry
@@ -29,6 +34,7 @@ class TaskAgentFixture:
     missing_capabilities: list[str] = field(default_factory=list)
     errors: list[dict[str, Any]] = field(default_factory=list)
     follow_up_of: str | None = None
+    debug: TaskDebugInfo | None = None
 
 
 def create_task_tool_registry() -> ToolRegistry:
@@ -44,6 +50,16 @@ def single_read_only_tool_task() -> TaskAgentFixture:
         input={"path": "README.md"},
         status=StepStatus.completed,
     )
+    artifact = artifacts_from_tool_output(
+        step_id=step.id,
+        tool_id=step.tool_id or "tool",
+        output={
+            "tool_id": step.tool_id,
+            "path": "README.md",
+            "content": "Setup instructions are available.",
+            "found": True,
+        },
+    )[0]
     return TaskAgentFixture(
         run_id="run_single_read_only",
         task="Read README.md and summarize the setup instructions.",
@@ -51,9 +67,11 @@ def single_read_only_tool_task() -> TaskAgentFixture:
         plan=ExecutionPlan(steps=[step], rationale="Read-only file access is enough."),
         result=TaskResult(
             summary="README.md was read successfully.",
-            artifacts=[],
+            artifacts=[artifact],
+            key_artifact_ids=[artifact.id],
             next_actions=["Share setup summary."],
         ),
+        artifacts=[artifact],
     )
 
 
@@ -86,12 +104,48 @@ def multi_tool_task() -> TaskAgentFixture:
             status=StepStatus.completed,
         ),
     ]
-    artifact = ExecutionArtifact(
-        id="artifact_report",
-        type="report",
-        title="Task Agent Report",
-        data="- Schemas exist\n- Tools registered",
-        step_id="write_report",
+    artifacts = [
+        *artifacts_from_tool_output(
+            step_id="inspect_repo",
+            tool_id="repo_analyzer_mock",
+            output={
+                "tool_id": "repo_analyzer_mock",
+                "path": "backend",
+                "file_count": 2,
+                "files": ["app/main.py", "app/config.py"],
+                "summary": "Analyzed 2 files under backend.",
+            },
+        ),
+        *artifacts_from_tool_output(
+            step_id="collect_context",
+            tool_id="web_search_mock",
+            output={
+                "tool_id": "web_search_mock",
+                "query": "task agent execution plans",
+                "results": [
+                    {
+                        "title": "Mock result for task agent execution plans",
+                        "url": "mock://search/task-agent-execution-plans",
+                        "snippet": "Deterministic background context.",
+                    }
+                ],
+            },
+        ),
+        *artifacts_from_tool_output(
+            step_id="write_report",
+            tool_id="report_writer_mock",
+            output={
+                "tool_id": "report_writer_mock",
+                "artifact": {
+                    "type": "markdown",
+                    "title": "Task Agent Report",
+                    "data": "- Schemas exist\n- Tools registered",
+                },
+            },
+        ),
+    ]
+    report_artifact = next(
+        artifact for artifact in artifacts if artifact.id == "write_report_markdown"
     )
     return TaskAgentFixture(
         run_id="run_multi_tool",
@@ -100,10 +154,11 @@ def multi_tool_task() -> TaskAgentFixture:
         plan=ExecutionPlan(steps=steps, rationale="Analyze before researching, then write."),
         result=TaskResult(
             summary="Repository report is ready.",
-            artifacts=[artifact],
+            artifacts=artifacts,
+            key_artifact_ids=[report_artifact.id],
             next_actions=["Review the report."],
         ),
-        artifacts=[artifact],
+        artifacts=artifacts,
     )
 
 
@@ -198,6 +253,7 @@ def artifact_producing_task() -> TaskAgentFixture:
         result=TaskResult(
             summary="Release note produced.",
             artifacts=[artifact],
+            key_artifact_ids=[artifact.id],
             next_actions=["Review markdown."],
         ),
         artifacts=[artifact],
@@ -226,7 +282,7 @@ def follow_up_refinement_task() -> TaskAgentFixture:
     ]
     artifact = ExecutionArtifact(
         id="artifact_refined_report",
-        type="report",
+        type="markdown",
         title="Refined Task Agent Report",
         data="- Approval gate added",
         step_id="refine_report",
@@ -239,6 +295,7 @@ def follow_up_refinement_task() -> TaskAgentFixture:
         result=TaskResult(
             summary="Prior report refined.",
             artifacts=[artifact],
+            key_artifact_ids=[artifact.id],
             next_actions=["Send for approval."],
         ),
         artifacts=[artifact],
@@ -258,7 +315,57 @@ def all_task_fixtures() -> list[TaskAgentFixture]:
     ]
 
 
+def _debug_info(fixture: TaskAgentFixture) -> TaskDebugInfo:
+    selected_tools = [
+        ToolSelection(
+            tool_id=tool_id,
+            reason=f"Selected for planned step '{step.title}'.",
+            required_capabilities=[],
+        )
+        for step in fixture.plan.steps
+        if (tool_id := step.tool_id)
+    ]
+    return TaskDebugInfo(
+        trace_name="task_message" if fixture.follow_up_of else "task_run",
+        prompt_source=TaskPromptSource(
+            type="prompt_file",
+            label="task planner v1",
+            path="backend/prompts/task_planner/v1.md",
+        ),
+        planner_rationale=fixture.plan.rationale,
+        selected_tools=selected_tools,
+        step_logs=[
+            {
+                "step_id": step.id,
+                "span_name": "execute_step",
+                "message": f"{step.title}: {step.status.value}.",
+                "status": step.status,
+                "metadata": {
+                    "tool_id": step.tool_id,
+                    "requires_approval": step.requires_approval,
+                },
+            }
+            for step in fixture.plan.steps
+        ],
+        errors=[
+            {
+                "step_id": error.get("step_id"),
+                "message": "Step failed. See task errors for user-facing details.",
+            }
+            for error in fixture.errors
+        ],
+        metadata=TaskTraceMetadata(
+            run_id=fixture.run_id,
+            selected_tool_ids=[selection.tool_id for selection in selected_tools],
+            approval_count=len(fixture.approvals),
+            artifact_count=len(fixture.artifacts),
+            final_status=fixture.status,
+        ),
+    )
+
+
 def task_payload(fixture: TaskAgentFixture) -> dict[str, Any]:
+    debug = fixture.debug or _debug_info(fixture)
     return {
         "run_id": fixture.run_id,
         "task": fixture.task,
@@ -270,6 +377,7 @@ def task_payload(fixture: TaskAgentFixture) -> dict[str, Any]:
         "missing_capabilities": list(fixture.missing_capabilities),
         "errors": list(fixture.errors),
         "follow_up_of": fixture.follow_up_of,
+        "debug": debug.model_dump(mode="json"),
     }
 
 

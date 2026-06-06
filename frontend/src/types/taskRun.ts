@@ -18,6 +18,16 @@ export type StepStatus =
 
 export type ToolRiskLevel = "low" | "medium" | "high";
 
+export type ArtifactType =
+  | "text"
+  | "markdown"
+  | "json"
+  | "table"
+  | "file"
+  | "link"
+  | "chart"
+  | "tool_log";
+
 export interface ToolSelection {
   tool_id: string;
   reason: string;
@@ -58,16 +68,56 @@ export interface ApprovalRequest {
 
 export interface ExecutionArtifact {
   id: string;
-  type: string;
+  type: ArtifactType;
   title: string;
-  data: Record<string, unknown> | string;
-  step_id?: string | null;
+  data: Record<string, unknown> | unknown[] | string | number | boolean | null;
+  step_id: string;
 }
 
 export interface TaskResult {
   summary: string;
   artifacts: ExecutionArtifact[];
+  key_artifact_ids: string[];
   next_actions: string[];
+}
+
+export interface ConversationTurn {
+  id: string;
+  run_id: string;
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface TaskPromptSource {
+  type: "inline" | "prompt_file";
+  label: string;
+  path?: string | null;
+}
+
+export interface TaskStepLog {
+  step_id?: string | null;
+  span_name: string;
+  message: string;
+  status?: StepStatus | TaskStatus | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface TaskTraceMetadata {
+  run_id: string;
+  selected_tool_ids: string[];
+  approval_count: number;
+  artifact_count: number;
+  final_status: TaskStatus;
+}
+
+export interface TaskDebugInfo {
+  trace_name: "task_run" | "task_message";
+  prompt_source: TaskPromptSource;
+  planner_rationale: string;
+  selected_tools: ToolSelection[];
+  step_logs: TaskStepLog[];
+  errors: Array<{ step_id?: string; message: string }>;
+  metadata: TaskTraceMetadata;
 }
 
 export interface TaskRunSnapshot {
@@ -83,6 +133,8 @@ export interface TaskRunSnapshot {
   missing_capabilities: string[];
   errors: Array<{ step_id?: string; message: string }>;
   follow_up_of?: string | null;
+  conversation: ConversationTurn[];
+  debug: TaskDebugInfo | null;
 }
 
 export type TaskRunEvent =
@@ -121,6 +173,18 @@ export type TaskRunEvent =
       seq: number;
       run_id: string;
       data: ExecutionArtifact;
+    }
+  | {
+      type: "conversation_appended";
+      seq: number;
+      run_id: string;
+      data: ConversationTurn;
+    }
+  | {
+      type: "debug_updated";
+      seq: number;
+      run_id: string;
+      data: Partial<TaskDebugInfo>;
     }
   | {
       type: "task_status";

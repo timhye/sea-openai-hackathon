@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -30,6 +30,17 @@ class ToolRiskLevel(str, Enum):
     low = "low"
     medium = "medium"
     high = "high"
+
+
+class ArtifactType(str, Enum):
+    text = "text"
+    markdown = "markdown"
+    json = "json"
+    table = "table"
+    file = "file"
+    link = "link"
+    chart = "chart"
+    tool_log = "tool_log"
 
 
 class ToolDefinition(BaseModel):
@@ -75,6 +86,18 @@ class ExecutionPlan(BaseModel):
     rationale: str
 
 
+class ConversationRole(str, Enum):
+    user = "user"
+    assistant = "assistant"
+
+
+class ConversationTurn(BaseModel):
+    id: str
+    run_id: str
+    role: ConversationRole
+    content: str
+
+
 class ApprovalRequest(BaseModel):
     id: str
     step_id: str
@@ -86,16 +109,49 @@ class ApprovalRequest(BaseModel):
 
 class ExecutionArtifact(BaseModel):
     id: str
-    type: str
+    type: ArtifactType
     title: str
-    data: dict[str, Any] | str
-    step_id: str | None = None
+    data: dict[str, Any] | list[Any] | str | int | float | bool | None
+    step_id: str
 
 
 class TaskResult(BaseModel):
     summary: str
     artifacts: list[ExecutionArtifact] = Field(default_factory=list)
+    key_artifact_ids: list[str] = Field(default_factory=list)
     next_actions: list[str] = Field(default_factory=list)
+
+
+class TaskPromptSource(BaseModel):
+    type: Literal["inline", "prompt_file"]
+    label: str
+    path: str | None = None
+
+
+class TaskStepLog(BaseModel):
+    step_id: str | None = None
+    span_name: str
+    message: str
+    status: StepStatus | TaskStatus | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TaskTraceMetadata(BaseModel):
+    run_id: str
+    selected_tool_ids: list[str]
+    approval_count: int
+    artifact_count: int
+    final_status: TaskStatus
+
+
+class TaskDebugInfo(BaseModel):
+    trace_name: Literal["task_run", "task_message"]
+    prompt_source: TaskPromptSource
+    planner_rationale: str
+    selected_tools: list[ToolSelection] = Field(default_factory=list)
+    step_logs: list[TaskStepLog] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
+    metadata: TaskTraceMetadata
 
 
 class TaskRunSnapshot(BaseModel):
@@ -110,4 +166,16 @@ class TaskRunSnapshot(BaseModel):
     result: TaskResult | None = None
     missing_capabilities: list[str] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
+    follow_up_of: str | None = None
+    conversation: list[ConversationTurn] = Field(default_factory=list)
+    debug: TaskDebugInfo | None = None
+
+
+class PlannerContext(BaseModel):
+    run_id: str
+    current_message: str
+    prior_turns: list[ConversationTurn]
+    artifacts: list[ExecutionArtifact]
+    plan: ExecutionPlan | None = None
+    result: TaskResult | None = None
     follow_up_of: str | None = None

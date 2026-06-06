@@ -54,6 +54,8 @@ def _initial_state(concept: str, familiarity: str, max_depth: int) -> dict:
         "bfs_candidates": [],
         "node_embeddings": {},
         "stage": "building",
+        "initial_question": concept,
+        "initial_answer": None,
         "query": None,
         "query_context": None,
         "query_result": None,

@@ -22,6 +22,11 @@ def client():
         mock_graph.aget_state = AsyncMock(return_value=_state({
             "stage": "complete",
             "nodes": [{"id": "a"}], "edges": [], "sources": [],
+            "initial_answer": {
+                "question": "explain flash attention",
+                "synthesis": "FlashAttention uses tiling.",
+                "supporting_nodes": [{"id": "a", "label": "A"}],
+            },
             "query_result": {"action": "answered", "synthesis": "It uses tiling.", "supporting_nodes": []},
         }))
         from app.main import app
@@ -88,6 +93,22 @@ def test_run_allows_shallower_than_config():
         assert _build_state(mock_build)["max_depth"] == 1
 
 
+def test_run_preserves_initial_question_for_answer_synthesis():
+    with patch("app.main.drive_build", new=AsyncMock()) as mock_build:
+        from app.main import app
+        TestClient(app).post(
+            "/run",
+            json={
+                "concept": "FlashAttention",
+                "question": "explain flash attention",
+                "familiarity": "know_name",
+            },
+        )
+        state = _build_state(mock_build)
+        assert state["initial_question"] == "explain flash attention"
+        assert state["initial_answer"] is None
+
+
 def test_run_registers_stream_topic():
     """The EventBus topic must exist the instant /run returns, so a fast client can
     connect to /run/{id}/stream without racing the background build."""
@@ -110,6 +131,7 @@ def test_get_graph_returns_nodes_edges_sources(client):
     assert resp.status_code == 200
     data = resp.json()
     assert "nodes" in data and "edges" in data and "sources" in data
+    assert data["initial_answer"]["synthesis"] == "FlashAttention uses tiling."
 
 
 # --- SSE stream endpoint ----------------------------------------------------- #

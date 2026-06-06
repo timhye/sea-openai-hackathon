@@ -41,12 +41,19 @@ export interface BackendGraphSnapshot {
   nodes: BackendNode[];
   edges: BackendEdge[];
   sources: BackendSource[];
+  initial_answer?: BackendInitialAnswer | null;
 }
 
 export interface BackendQuerySupportingNode {
   id: string;
   label: string;
   summary?: string;
+}
+
+export interface BackendInitialAnswer {
+  question: string;
+  synthesis: string;
+  supporting_nodes?: BackendQuerySupportingNode[];
 }
 
 export interface BackendQueryResult {

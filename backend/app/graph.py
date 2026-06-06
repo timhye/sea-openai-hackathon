@@ -1,14 +1,19 @@
+"""Legacy concept-map graph runtime.
+
+The task-agent pivot uses `/tasks` routes and `app.task_runtime` as the active
+runtime. This module remains available for compatibility and can be disabled at
+the route layer with `ENABLE_LEGACY_CONCEPT_GRAPH=false`.
+"""
+
 from __future__ import annotations
 
 import math
-import sqlite3
-from pathlib import Path
 
 from langgraph.graph import StateGraph, START
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import interrupt, Send
 
 from app.agents.base import get_client, load_prompt, traced_node
+from app.checkpointing import make_checkpointer
 from app.config import settings
 from app.pipeline_graph import pipeline_graph
 from app.postprocessing import postprocess_node
@@ -187,6 +192,14 @@ def _supporting_nodes(context: list[dict], limit: int = 3) -> list[dict]:
     ]
 
 
+def _initial_answer_context(nodes: list[dict], limit: int = 8) -> list[dict]:
+    return [
+        node
+        for node in nodes
+        if node.get("id") and node.get("label") and node.get("summary")
+    ][:limit]
+
+
 def _query_result_with_context(
     query_result: dict | None,
     context: list[dict],
@@ -225,6 +238,49 @@ def _append_sentence(text: object, sentence: str) -> str:
     if current.endswith("."):
         return f"{current} {sentence}"
     return f"{current}. {sentence}"
+
+
+async def synthesize_initial_answer_node(state: MainState) -> dict:
+    if state.get("initial_answer"):
+        return {}
+
+    question = str(state.get("initial_question") or state.get("concept") or "").strip()
+    context = _initial_answer_context(state.get("nodes", []))
+    if not question:
+        return {}
+    if not context:
+        return {
+            "initial_answer": {
+                "question": question,
+                "synthesis": "I do not have enough graph context yet to answer.",
+                "supporting_nodes": [],
+            }
+        }
+
+    client = get_client()
+    context_text = "\n\n".join(
+        f"{node.get('label', node['id'])}: {node.get('summary', '')}"
+        for node in context
+    )
+    resp = await client.chat.completions.create(
+        model=settings.cheap_model,
+        messages=[
+            {"role": "system", "content": load_prompt("query", "v1_answer")},
+            {
+                "role": "user",
+                "content": f"Context:\n{context_text}\n\nQuestion: {question}",
+            },
+        ],
+    )
+    synthesis = (resp.choices[0].message.content or "").strip()
+
+    return {
+        "initial_answer": {
+            "question": question,
+            "synthesis": synthesis,
+            "supporting_nodes": _supporting_nodes(context, limit=5),
+        }
+    }
 
 
 async def classify_query_node(state: MainState) -> dict:
@@ -464,17 +520,7 @@ def postprocess_main_node(state: MainState) -> dict:
 
 
 def _make_checkpointer():
-    backend = (settings.checkpoint_backend or "memory").lower()
-    if backend == "memory":
-        return MemorySaver()
-    if backend == "sqlite":
-        from langgraph.checkpoint.sqlite import SqliteSaver
-
-        path = Path(settings.checkpoint_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(path), check_same_thread=False)
-        return SqliteSaver(conn)
-    raise ValueError(f"Unsupported checkpoint_backend: {settings.checkpoint_backend}")
+    return make_checkpointer()
 
 
 def build_graph():
@@ -487,6 +533,7 @@ def build_graph():
     builder.add_node("postprocess", postprocess_main_node)
     builder.add_node("precompute_embeddings", precompute_embeddings_node)
     builder.add_node("semantic_links", semantic_link_node)
+    builder.add_node("synthesize_initial_answer", synthesize_initial_answer_node)
     builder.add_node("build_complete", build_complete_node)
     builder.add_node("classify_query", classify_query_node)
     builder.add_node("answer_query", answer_query_node)
@@ -504,7 +551,8 @@ def build_graph():
     )
     builder.add_edge("postprocess", "precompute_embeddings")
     builder.add_edge("precompute_embeddings", "semantic_links")
-    builder.add_edge("semantic_links", "build_complete")
+    builder.add_edge("semantic_links", "synthesize_initial_answer")
+    builder.add_edge("synthesize_initial_answer", "build_complete")
     builder.add_edge("build_complete", "classify_query")
     builder.add_conditional_edges(
         "classify_query",

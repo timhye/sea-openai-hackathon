@@ -13,7 +13,7 @@ from app.graph import compiled_graph
 from app.streaming.bus import registry, format_sse
 from app.streaming.driver import drive_build, drive_query
 from app.task_runtime import TaskRunStore
-from app.task_schemas import ToolSelection
+from app.task_schemas import TaskStatus, ToolSelection
 
 _logger = logging.getLogger(__name__)
 
@@ -67,6 +67,7 @@ def _launch_build(run_id: str, state: dict, config: dict) -> asyncio.Task:
 class RunRequest(BaseModel):
     concept: str
     familiarity: str
+    question: str | None = None
     # Omit to use the configured depth (config/config.yaml). A request may ask for a
     # shallower build, but settings.max_depth is the ceiling — see _resolve_max_depth.
     max_depth: int | None = None
@@ -86,8 +87,26 @@ class ApprovalDecisionRequest(BaseModel):
     decision: str
 
 
+class TaskMessageRequest(BaseModel):
+    role: str = "user"
+    message: str
+
+
+class TaskApprovalRequest(BaseModel):
+    approved: bool
+    reason: str | None = None
+
+
 def _config(run_id: str) -> dict:
     return {"configurable": {"thread_id": run_id}}
+
+
+def _require_legacy_concept_graph_enabled() -> None:
+    if not settings.enable_legacy_concept_graph:
+        raise HTTPException(
+            status_code=404,
+            detail="Legacy concept graph runtime is disabled.",
+        )
 
 
 def _resolve_max_depth(requested: int | None) -> int:
@@ -111,6 +130,7 @@ def _graph_payload(values: dict) -> dict:
         "nodes": values.get("nodes", []),
         "edges": values.get("edges", []),
         "sources": values.get("sources", []),
+        "initial_answer": values.get("initial_answer"),
     }
 
 
@@ -135,6 +155,7 @@ async def _snapshot_event(run_id: str, rs, seq: int, phase: str = "build") -> di
 
 @app.post("/run")
 async def run(body: RunRequest):
+    _require_legacy_concept_graph_enabled()
     run_id = str(uuid4())
     _launch_build(
         run_id,
@@ -149,6 +170,8 @@ async def run(body: RunRequest):
             "bfs_candidates": [],
             "node_embeddings": {},
             "stage": "building",
+            "initial_question": body.question or body.concept,
+            "initial_answer": None,
             "query": None,
             "query_context": None,
             "query_result": None,
@@ -202,6 +225,57 @@ async def resolve_task_approval(
     return record.snapshot().model_dump(mode="json")
 
 
+@app.post("/tasks/{run_id}/messages")
+async def task_messages(run_id: str, body: TaskMessageRequest):
+    record = task_store.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+    task_store._emit(record, "message_received", body.model_dump(mode="json"))
+    return record.snapshot().model_dump(mode="json")
+
+
+@app.post("/tasks/{run_id}/approve")
+async def task_approve(run_id: str, body: TaskApprovalRequest):
+    record = task_store.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+    if record.status != TaskStatus.awaiting_approval:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Task {run_id} is not waiting for approval.",
+        )
+
+    pending = next(
+        (approval for approval in record.approvals if approval.status == "pending"),
+        None,
+    )
+    if pending is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Task {run_id} has no pending approval.",
+        )
+
+    decision = "approved" if body.approved else "rejected"
+    record = await task_store.resolve_approval(run_id, pending.id, decision)
+    return record.snapshot().model_dump(mode="json")
+
+
+@app.post("/tasks/{run_id}/cancel")
+async def task_cancel(run_id: str):
+    record = task_store.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+    if record.status in {TaskStatus.cancelled, TaskStatus.completed}:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Task {run_id} cannot be cancelled in status {record.status.value}.",
+        )
+
+    record.status = TaskStatus.cancelled
+    task_store._emit(record, "task_cancelled", {"status": record.status.value})
+    return record.snapshot().model_dump(mode="json")
+
+
 async def _sse_generator(run_id: str, rs):
     """Yield SSE frames for one subscriber: a checkpoint-backed snapshot first,
     then live deltas. Events already covered by the snapshot sequence are skipped;
@@ -222,6 +296,7 @@ async def _sse_generator(run_id: str, rs):
 
 @app.get("/run/{run_id}/stream")
 async def stream_run(run_id: str):
+    _require_legacy_concept_graph_enabled()
     rs = registry.get(run_id)
     if rs is None:
         await _require_state(run_id)
@@ -234,6 +309,7 @@ _DEBUG_PAGE = Path(__file__).parent / "static" / "stream_debug.html"
 
 @app.get("/debug")
 async def debug_page():
+    _require_legacy_concept_graph_enabled()
     """Placeholder consumer for the live build stream (stands in for the real
     frontend, which is a later spec). Served same-origin so EventSource needs no
     extra CORS allowance; also a handy demo-day fallback visualizer."""
@@ -242,18 +318,31 @@ async def debug_page():
 
 @app.get("/status/{run_id}")
 async def status(run_id: str):
+    _require_legacy_concept_graph_enabled()
     state = await _require_state(run_id)
     return {"stage": state.values.get("stage", "unknown")}
 
 
 @app.get("/graph/{run_id}")
 async def get_graph(run_id: str):
+    _require_legacy_concept_graph_enabled()
     state = await _require_state(run_id)
     return _graph_payload(state.values)
 
 
+@app.get("/tools")
+async def tools():
+    return {
+        "tools": [
+            adapter.definition.model_dump(mode="json")
+            for adapter in task_store.registry.list_tools()
+        ],
+    }
+
+
 @app.post("/query")
 async def query(body: QueryRequest):
+    _require_legacy_concept_graph_enabled()
     await _require_state(body.run_id)  # 404 if the run_id has no checkpoint
     # The build's topic is gone after a process restart; recreate it so a query
     # expand can still stream (snapshot will start empty until the next build).

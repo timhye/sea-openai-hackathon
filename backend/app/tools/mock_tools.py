@@ -89,7 +89,7 @@ class ReportWriterMockTool:
         return {
             "tool_id": self.definition.id,
             "artifact": {
-                "type": "report",
+                "type": "markdown",
                 "title": title,
                 "data": body,
             },

@@ -68,6 +68,8 @@ async def test_dispatcher_executes_single_step_and_emits_artifact():
 
     assert result.status == "completed"
     assert result.steps[0].status == StepStatus.completed
+    assert result.artifacts[0].id == "read_tool_log"
+    assert result.artifacts[0].type == "tool_log"
     assert result.artifacts[0].step_id == "read"
 
 
@@ -100,7 +102,11 @@ async def test_dispatcher_executes_dependencies_in_order():
         StepStatus.completed,
         StepStatus.completed,
     ]
-    assert [artifact.step_id for artifact in result.artifacts] == ["inspect", "report"]
+    assert [(artifact.step_id, artifact.type) for artifact in result.artifacts] == [
+        ("inspect", "tool_log"),
+        ("report", "markdown"),
+        ("report", "tool_log"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -177,6 +183,7 @@ async def test_dispatcher_executes_approved_high_risk_step():
 
     assert result.status == "completed"
     assert result.steps[0].status == StepStatus.completed
+    assert result.artifacts[0].type == "tool_log"
     assert result.artifacts[0].data["queued"] is True
 
 
@@ -223,3 +230,27 @@ async def test_dispatcher_handles_timeout():
 
     assert result.status == "failed"
     assert "timed out" in result.errors[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_treats_missing_file_output_as_failed_step():
+    plan = ExecutionPlan(
+        rationale="missing",
+        steps=[
+            ExecutionStep(
+                id="missing",
+                title="Read missing file",
+                description="Read",
+                tool_id="file_reader_mock",
+                input={"path": "missing.env"},
+            )
+        ],
+    )
+
+    result = await ToolDispatcher(_registry()).dispatch(plan)
+
+    assert result.status == "failed"
+    assert result.steps[0].status == StepStatus.failed
+    assert result.errors == [
+        {"step_id": "missing", "message": "missing.env was not found."}
+    ]

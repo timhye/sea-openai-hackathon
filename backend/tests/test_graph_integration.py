@@ -34,6 +34,8 @@ def _full_main_state(**over):
         "bfs_candidates": [],
         "node_embeddings": {},
         "stage": "building",
+        "initial_question": None,
+        "initial_answer": None,
         "query": None,
         "query_context": None,
         "query_result": None,

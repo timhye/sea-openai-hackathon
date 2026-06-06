@@ -62,6 +62,55 @@ const baseSnapshot: TaskRunSnapshot = {
   missing_capabilities: [],
   errors: [],
   follow_up_of: null,
+  conversation: [
+    {
+      id: "turn_1",
+      run_id: "run_multi_tool",
+      role: "user",
+      content: "Inspect the repo and write a report.",
+    },
+  ],
+  debug: {
+    trace_name: "task_run",
+    prompt_source: {
+      type: "prompt_file",
+      label: "task planner v1",
+      path: "backend/prompts/task_planner/v1.md",
+    },
+    planner_rationale: "Analyze before writing.",
+    selected_tools: [
+      {
+        tool_id: "repo_analyzer_mock",
+        reason: "Selected for planned step 'Inspect repository'.",
+        required_capabilities: [],
+      },
+      {
+        tool_id: "report_writer_mock",
+        reason: "Selected for planned step 'Write report'.",
+        required_capabilities: [],
+      },
+    ],
+    step_logs: [
+      {
+        step_id: "inspect_repo",
+        span_name: "execute_step",
+        message: "Inspect repository: completed.",
+        status: "completed",
+        metadata: {
+          tool_id: "repo_analyzer_mock",
+          requires_approval: false,
+        },
+      },
+    ],
+    errors: [],
+    metadata: {
+      run_id: "run_multi_tool",
+      selected_tool_ids: ["repo_analyzer_mock", "report_writer_mock"],
+      approval_count: 0,
+      artifact_count: 0,
+      final_status: "executing",
+    },
+  },
 };
 
 const snapshotEvent: TaskRunEvent = {
@@ -80,6 +129,8 @@ test("snapshot initializes task run state", () => {
     "inspect_repo",
     "write_report",
   ]);
+  expect(state.debug?.trace_name).toBe("task_run");
+  expect(state.debug?.prompt_source.path).toBe("backend/prompts/task_planner/v1.md");
   expect(state.lastSeq).toBe(0);
 });
 
@@ -176,7 +227,7 @@ test("artifact events upsert deterministic artifacts", () => {
     run_id: "run_multi_tool",
     data: {
       id: "artifact_report",
-      type: "report",
+      type: "markdown",
       title: "Task Agent Report",
       data: "- Schemas exist",
       step_id: "write_report",
@@ -187,6 +238,43 @@ test("artifact events upsert deterministic artifacts", () => {
 
   expect(state.artifacts).toEqual([
     expect.objectContaining({ id: "artifact_report", title: "Task Agent Report" }),
+  ]);
+});
+
+test("conversation events append follow-up turns separately from artifacts", () => {
+  const state = applyTaskRunEvents([
+    snapshotEvent,
+    {
+      type: "conversation_appended",
+      seq: 1,
+      run_id: "run_multi_tool",
+      data: {
+        id: "turn_2",
+        run_id: "run_multi_tool",
+        role: "user",
+        content: "Revise that report to focus on approval risks.",
+      },
+    },
+    {
+      type: "artifact_created",
+      seq: 2,
+      run_id: "run_multi_tool",
+      data: {
+        id: "artifact_refined_report",
+        type: "markdown",
+        title: "Refined Task Agent Report",
+        data: "- Approval risk",
+        step_id: "write_report",
+      },
+    },
+  ]);
+
+  expect(state.conversation.map((turn) => turn.content)).toEqual([
+    "Inspect the repo and write a report.",
+    "Revise that report to focus on approval risks.",
+  ]);
+  expect(state.artifacts).toEqual([
+    expect.objectContaining({ id: "artifact_refined_report" }),
   ]);
 });
 
@@ -230,4 +318,30 @@ test("failed event records terminal status and errors", () => {
   expect(state.errors).toEqual([
     { step_id: "write_report", message: "Tool failed." },
   ]);
+});
+
+test("debug updates append step logs without exposing tool inputs", () => {
+  const state = applyTaskRunEvents([
+    snapshotEvent,
+    {
+      type: "debug_updated",
+      seq: 1,
+      run_id: "run_multi_tool",
+      data: {
+        step_logs: [
+          {
+            step_id: "write_report",
+            span_name: "execute_step",
+            message: "Write report: running.",
+            status: "running",
+            metadata: { tool_id: "report_writer_mock" },
+          },
+        ],
+      },
+    },
+  ]);
+
+  expect(state.debug?.step_logs).toHaveLength(2);
+  expect(JSON.stringify(state.debug)).not.toContain("Task Agent Report");
+  expect(JSON.stringify(state.debug)).not.toContain("\"input\"");
 });

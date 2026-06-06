@@ -4,6 +4,8 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.agents.base import traced_task_span
+from app.artifacts import artifacts_from_tool_output
 from app.task_schemas import (
     ApprovalRequest,
     ExecutionArtifact,
@@ -74,8 +76,12 @@ class ToolDispatcher:
             steps[index] = running_step
             try:
                 adapter = self.registry.get_tool(step.tool_id)
+                invoke_tool = traced_task_span(
+                    "execute_step",
+                    metadata={"step_id": step.id, "tool_id": step.tool_id},
+                )(adapter.invoke)
                 output = await asyncio.wait_for(
-                    adapter.invoke(
+                    invoke_tool(
                         step.input,
                         {
                             **context,
@@ -104,28 +110,40 @@ class ToolDispatcher:
                 failed_step_ids.add(step.id)
                 errors.append({"step_id": step.id, "message": message})
                 continue
+            if is_failed_tool_output(output):
+                message = failure_message_for_output(step, output)
+                steps[index] = _fail_step(step, message)
+                failed_step_ids.add(step.id)
+                errors.append({"step_id": step.id, "message": message})
+                continue
 
             completed = step.model_copy(update={"status": StepStatus.completed})
             steps[index] = completed
             completed_step_ids.add(step.id)
-            artifacts.append(artifact_from_tool_output(completed, output))
+            artifacts.extend(
+                artifacts_from_tool_output(
+                    step_id=completed.id,
+                    tool_id=completed.tool_id or "tool",
+                    output=output,
+                )
+            )
 
         if approvals:
             status = TaskStatus.awaiting_approval
             result = None
         elif errors:
             status = TaskStatus.failed
-            result = TaskResult(
-                summary="Task failed before all steps completed.",
+            result = synthesize_result(
+                status=TaskStatus.failed,
                 artifacts=artifacts,
-                next_actions=["Review failed or blocked steps."],
+                completed_step_count=len(completed_step_ids),
             )
         else:
             status = TaskStatus.completed
-            result = TaskResult(
-                summary=f"Completed {len(completed_step_ids)} step(s).",
+            result = synthesize_result(
+                status=TaskStatus.completed,
                 artifacts=artifacts,
-                next_actions=["Review generated artifacts."],
+                completed_step_count=len(completed_step_ids),
             )
 
         return DispatchResult(
@@ -148,23 +166,36 @@ def approval_for_step(step: ExecutionStep) -> ApprovalRequest:
     )
 
 
-def artifact_from_tool_output(step: ExecutionStep, output: dict[str, Any]) -> ExecutionArtifact:
-    raw_artifact = output.get("artifact") if isinstance(output, dict) else None
-    if isinstance(raw_artifact, dict):
-        return ExecutionArtifact(
-            id=f"artifact_{step.id}",
-            type=str(raw_artifact.get("type", "tool_output")),
-            title=str(raw_artifact.get("title", step.title)),
-            data=raw_artifact.get("data", output),
-            step_id=step.id,
-        )
+def is_failed_tool_output(output: dict[str, Any]) -> bool:
+    return output.get("found") is False or output.get("ok") is False
 
-    return ExecutionArtifact(
-        id=f"artifact_{step.id}",
-        type="tool_output",
-        title=step.title,
-        data=output,
-        step_id=step.id,
+
+def failure_message_for_output(step: ExecutionStep, output: dict[str, Any]) -> str:
+    if output.get("found") is False:
+        path = output.get("path")
+        if not path and isinstance(step.input, dict):
+            path = step.input.get("path")
+        return f"{path or step.title} was not found."
+    return str(output.get("message") or f"Tool reported failure: {step.tool_id}")
+
+
+@traced_task_span("synthesize_result")
+def synthesize_result(
+    *,
+    status: TaskStatus,
+    artifacts: list[ExecutionArtifact],
+    completed_step_count: int,
+) -> TaskResult:
+    if status == TaskStatus.failed:
+        return TaskResult(
+            summary="Task failed before all steps completed.",
+            artifacts=artifacts,
+            next_actions=["Review failed or blocked steps."],
+        )
+    return TaskResult(
+        summary=f"Completed {completed_step_count} step(s).",
+        artifacts=artifacts,
+        next_actions=["Review generated artifacts."],
     )
 
 

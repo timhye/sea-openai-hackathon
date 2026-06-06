@@ -36,6 +36,8 @@ class MainState(TypedDict):
     bfs_candidates: list[dict]
     node_embeddings: dict[str, list[float]]
     stage: str
+    initial_question: str | None
+    initial_answer: dict | None
     query: str | None
     query_context: list[dict] | None
     query_result: dict | None

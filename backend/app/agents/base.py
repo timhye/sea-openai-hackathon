@@ -1,5 +1,6 @@
 import os
 import re
+from inspect import iscoroutinefunction
 from pathlib import Path
 from openai import AsyncOpenAI
 from app.config import settings
@@ -33,6 +34,22 @@ def get_client() -> AsyncOpenAI:
     return client
 
 
+def _update_current_trace(*, name: str, thread_id: str, metadata: dict | None = None) -> None:
+    try:
+        opik_context.update_current_trace(
+            name=name,
+            thread_id=thread_id,
+            metadata=metadata or {},
+        )
+    except TypeError:
+        opik_context.update_current_trace(name=name, thread_id=thread_id)
+
+
+def update_current_trace_metadata(*, name: str, thread_id: str, metadata: dict) -> None:
+    if _opik_enabled():
+        _update_current_trace(name=name, thread_id=thread_id, metadata=metadata)
+
+
 async def traced_ainvoke(graph, payload, config, *, name: str, thread_id: str):
     """Invoke a LangGraph graph inside a SINGLE Opik trace so all nested calls bundle.
 
@@ -58,7 +75,7 @@ async def traced_ainvoke(graph, payload, config, *, name: str, thread_id: str):
     # not this entrypoint span.
     @opik.track(name=name, capture_output=False)
     async def _run():
-        opik_context.update_current_trace(name=name, thread_id=thread_id)
+        _update_current_trace(name=name, thread_id=thread_id)
         return await graph.ainvoke(payload, config)
 
     return await _run()
@@ -79,10 +96,62 @@ async def traced_run(fn, *, name: str, thread_id: str):
 
     @opik.track(name=name, capture_output=False)
     async def _run():
-        opik_context.update_current_trace(name=name, thread_id=thread_id)
+        _update_current_trace(name=name, thread_id=thread_id)
         return await fn()
 
     return await _run()
+
+
+async def traced_task_run(fn, *, trace_name: str, run_id: str, metadata: dict | None = None):
+    """Run task-agent work inside one Opik trace with sanitized metadata only."""
+    if trace_name not in {"task_run", "task_message"}:
+        raise ValueError("task trace_name must be 'task_run' or 'task_message'")
+
+    if not _opik_enabled():
+        return await fn()
+
+    @opik.track(name=trace_name, capture_input=False, capture_output=False)
+    async def _run():
+        _update_current_trace(name=trace_name, thread_id=run_id, metadata=metadata)
+        return await fn()
+
+    return await _run()
+
+
+def traced_task_span(name: str, *, metadata: dict | None = None):
+    """Decorate a task-agent phase span without capturing potentially sensitive inputs."""
+    allowed = {
+        "classify_intent",
+        "select_tools",
+        "build_plan",
+        "execute_step",
+        "synthesize_result",
+    }
+    if name not in allowed:
+        raise ValueError(f"unsupported task span name: {name}")
+
+    def decorator(fn):
+        if not _opik_enabled():
+            return fn
+
+        if iscoroutinefunction(fn):
+            @opik.track(name=name, capture_input=False, capture_output=False)
+            async def _run(*args, **kwargs):
+                if metadata:
+                    opik_context.update_current_span(name=name, metadata=metadata)
+                return await fn(*args, **kwargs)
+
+            return _run
+
+        @opik.track(name=name, capture_input=False, capture_output=False)
+        def _run_sync(*args, **kwargs):
+            if metadata:
+                opik_context.update_current_span(name=name, metadata=metadata)
+            return fn(*args, **kwargs)
+
+        return _run_sync
+
+    return decorator
 
 
 def traced_node(name: str, *, capture_input: bool = True, capture_output: bool = True):
