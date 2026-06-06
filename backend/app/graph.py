@@ -7,14 +7,17 @@ the route layer with `ENABLE_LEGACY_CONCEPT_GRAPH=false`.
 
 from __future__ import annotations
 
-import math
-
 from langgraph.graph import StateGraph, START
 from langgraph.types import interrupt, Send
 
 from app.agents.base import get_client, load_prompt, traced_node
 from app.checkpointing import make_checkpointer
 from app.config import settings
+from app.evidence_context import (
+    build_evidence_context,
+    format_evidence_context_for_prompt,
+    nodes_from_evidence,
+)
 from app.pipeline_graph import pipeline_graph
 from app.postprocessing import postprocess_node
 from app.reconciliation import reconcile_node
@@ -39,6 +42,7 @@ def initialize_node(state: dict) -> dict:
         "label": concept,
         "layer": "L0",
         "summary": f"The concept of {concept}.",
+        "verbose_detail": f"{concept} is the root concept for this generated graph.",
         "sources": [],
         "support_level": "strong",
         "parent_id": None,
@@ -52,6 +56,7 @@ def initialize_node(state: dict) -> dict:
                 "label": anchor_label,
                 "layer": "L1",
                 "summary": f"{anchor_label} of {concept}.",
+                "verbose_detail": f"{anchor_label} describes one major evidence branch for understanding {concept}.",
                 "sources": [],
                 "support_level": "strong",
                 "parent_id": l0_id,
@@ -143,24 +148,6 @@ def build_complete_node(state: MainState) -> dict:
     return {"query": query_data.get("query"), "stage": "querying"}
 
 
-def _cosine_sim(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = math.sqrt(sum(x * x for x in a))
-    norm_b = math.sqrt(sum(x * x for x in b))
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return dot / (norm_a * norm_b)
-
-
-def _rrf_fuse(ranking_a: list[str], ranking_b: list[str], k: int = 60) -> list[str]:
-    scores: dict[str, float] = {}
-    for rank, node_id in enumerate(ranking_a):
-        scores[node_id] = scores.get(node_id, 0.0) + 1.0 / (k + rank + 1)
-    for rank, node_id in enumerate(ranking_b):
-        scores[node_id] = scores.get(node_id, 0.0) + 1.0 / (k + rank + 1)
-    return sorted(scores.keys(), key=lambda x: scores[x], reverse=True)
-
-
 def _format_query_context(concept: str, context: list[dict]) -> str:
     lines = [f"Graph topic: {concept}", "Context nodes:"]
     if not context:
@@ -206,10 +193,13 @@ def _query_result_with_context(
     *,
     synthesis: str | None = None,
     new_node_ids: list[str] | None = None,
+    evidence_context: dict | None = None,
 ) -> dict:
     result = dict(query_result or {})
     if synthesis is not None:
         result["synthesis"] = synthesis
+    if evidence_context is not None:
+        result["evidence_context"] = evidence_context
     result["supporting_nodes"] = _supporting_nodes(context)
     result["new_node_ids"] = list(
         new_node_ids if new_node_ids is not None else result.get("new_node_ids", [])
@@ -245,7 +235,8 @@ async def synthesize_initial_answer_node(state: MainState) -> dict:
         return {}
 
     question = str(state.get("initial_question") or state.get("concept") or "").strip()
-    context = _initial_answer_context(state.get("nodes", []))
+    nodes = state.get("nodes", [])
+    context = _initial_answer_context(nodes)
     if not question:
         return {}
     if not context:
@@ -254,21 +245,45 @@ async def synthesize_initial_answer_node(state: MainState) -> dict:
                 "question": question,
                 "synthesis": "I do not have enough graph context yet to answer.",
                 "supporting_nodes": [],
+                "evidence_context": build_evidence_context(
+                    query=question,
+                    answer_mode="initial",
+                    nodes=[],
+                    edges=[],
+                    sources=[],
+                    top_k=0,
+                    include_neighbors=False,
+                ),
             }
         }
 
     client = get_client()
-    context_text = "\n\n".join(
-        f"{node.get('label', node['id'])}: {node.get('summary', '')}"
-        for node in context
+    query_emb_resp = await client.embeddings.create(
+        model=settings.embedding_model,
+        input=question,
     )
+    evidence_context = build_evidence_context(
+        query=question,
+        answer_mode="initial",
+        nodes=nodes,
+        edges=state.get("edges", []),
+        sources=state.get("sources", []),
+        node_embeddings=state.get("node_embeddings", {}),
+        query_embedding=query_emb_resp.data[0].embedding,
+        top_k=max(settings.query_top_k, 8),
+    )
+    context = nodes_from_evidence(nodes, evidence_context) or context
     resp = await client.chat.completions.create(
         model=settings.cheap_model,
         messages=[
             {"role": "system", "content": load_prompt("query", "v1_answer")},
             {
                 "role": "user",
-                "content": f"Context:\n{context_text}\n\nQuestion: {question}",
+                "content": (
+                    "Evidence context:\n"
+                    f"{format_evidence_context_for_prompt(evidence_context)}\n\n"
+                    f"Question: {question}"
+                ),
             },
         ],
     )
@@ -279,62 +294,44 @@ async def synthesize_initial_answer_node(state: MainState) -> dict:
             "question": question,
             "synthesis": synthesis,
             "supporting_nodes": _supporting_nodes(context, limit=5),
+            "evidence_context": evidence_context,
         }
     }
 
 
 async def classify_query_node(state: MainState) -> dict:
-    from rank_bm25 import BM25Okapi
-
     client = get_client()
     nodes = state["nodes"]
     query = state["query"] or ""
-
-    corpus = [n.get("summary", "").split() for n in nodes]
-    bm25 = BM25Okapi(corpus)
-    bm25_scores = bm25.get_scores(query.split())
-    bm25_ranking = [
-        nodes[i]["id"]
-        for i in sorted(range(len(nodes)), key=lambda x: bm25_scores[x], reverse=True)
-    ]
 
     query_emb_resp = await client.embeddings.create(
         model=settings.embedding_model, input=query
     )
     query_emb = query_emb_resp.data[0].embedding
-    cosine_ranking = sorted(
-        state["node_embeddings"].keys(),
-        key=lambda nid: _cosine_sim(query_emb, state["node_embeddings"][nid]),
-        reverse=True,
+    evidence_context = build_evidence_context(
+        query=query,
+        answer_mode="follow_up",
+        nodes=nodes,
+        edges=state.get("edges", []),
+        sources=state.get("sources", []),
+        node_embeddings=state.get("node_embeddings", {}),
+        query_embedding=query_emb,
+        top_k=settings.query_top_k,
     )
+    context = nodes_from_evidence(nodes, evidence_context)
 
-    top_ids = _rrf_fuse(bm25_ranking, cosine_ranking)[: settings.query_top_k]
-    top_ids_set = set(top_ids)
-    top_nodes = [n for n in nodes if n["id"] in top_ids_set]
-
-    neighbors: list[dict] = []
-    for edge in state["edges"]:
-        src, tgt = edge.get("source"), edge.get("target")
-        # One-hop traversal: the edge must touch a top node; add the far endpoint.
-        if src in top_ids_set and tgt and tgt not in top_ids_set:
-            nid = tgt
-        elif tgt in top_ids_set and src and src not in top_ids_set:
-            nid = src
-        else:
-            continue
-        neighbor = next((n for n in nodes if n["id"] == nid), None)
-        if neighbor and neighbor not in neighbors:
-            neighbors.append(neighbor)
-    context = top_nodes + neighbors[:5]
-
-    context_text = _format_query_context(state["concept"], context)
+    context_text = format_evidence_context_for_prompt(evidence_context)
     resp = await client.beta.chat.completions.parse(
         model=settings.cheap_model,
         messages=[
             {"role": "system", "content": load_prompt("query", "v1_classify")},
             {
                 "role": "user",
-                "content": f"Graph context:\n{context_text}\n\nQuestion: {query}",
+                "content": (
+                    f"Graph topic: {state['concept']}\n"
+                    f"Graph evidence context:\n{context_text}\n\n"
+                    f"Question: {query}"
+                ),
             },
         ],
         response_format=QueryAgentOutput,
@@ -347,6 +344,7 @@ async def classify_query_node(state: MainState) -> dict:
             "action": result.action.value,
             "target_node_id": result.target_node_id,
             "rationale": result.rationale,
+            "evidence_context": evidence_context,
         },
         "stage": "querying",
     }
@@ -362,11 +360,28 @@ def route_query(state: MainState) -> str:
 async def answer_query_node(state: MainState) -> dict:
     client = get_client()
     context = state.get("query_context") or []
-    context_text = "\n\n".join(
-        f"{n['label']}: {n.get('summary', '')}" for n in context[:3]
-    )
     query_result = state.get("query_result") or {}
     action = query_result.get("action", "answered")
+    query = state.get("query") or ""
+    evidence_context = query_result.get("evidence_context")
+    if not evidence_context or action == "expand":
+        selected_node_ids = [
+            *(query_result.get("new_node_ids") or []),
+            *(node.get("id") for node in context if node.get("id")),
+        ]
+        evidence_nodes = state.get("nodes") or context
+        evidence_context = build_evidence_context(
+            query=query,
+            answer_mode="follow_up",
+            nodes=evidence_nodes,
+            edges=state.get("edges", []),
+            sources=state.get("sources", []),
+            node_embeddings=state.get("node_embeddings", {}),
+            selected_node_ids=selected_node_ids or None,
+            top_k=max(len(selected_node_ids), settings.query_top_k),
+            include_neighbors=action == "expand",
+        )
+    context = nodes_from_evidence(state.get("nodes") or context, evidence_context) or context
 
     if action == "clarify":
         synthesis = query_result.get("rationale", "")
@@ -377,7 +392,11 @@ async def answer_query_node(state: MainState) -> dict:
                 {"role": "system", "content": load_prompt("query", "v1_answer")},
                 {
                     "role": "user",
-                    "content": f"Context:\n{context_text}\n\nQuestion: {state.get('query')}",
+                    "content": (
+                        "Evidence context:\n"
+                        f"{format_evidence_context_for_prompt(evidence_context)}\n\n"
+                        f"Question: {query}"
+                    ),
                 },
             ],
         )
@@ -388,7 +407,12 @@ async def answer_query_node(state: MainState) -> dict:
             query_result,
             context,
             synthesis=synthesis,
-            new_node_ids=[],
+            new_node_ids=(
+                query_result.get("new_node_ids", [])
+                if action == "expand"
+                else []
+            ),
+            evidence_context=evidence_context,
         )
     }
 
@@ -414,12 +438,24 @@ async def expand_query_node(state: MainState) -> dict:
             "action": "clarify",
             "rationale": rationale,
         }
+        evidence_context = build_evidence_context(
+            query=state.get("query") or "",
+            answer_mode="follow_up",
+            nodes=state.get("nodes", []),
+            edges=state.get("edges", []),
+            sources=state.get("sources", []),
+            selected_node_ids=[
+                node.get("id") for node in context if node.get("id")
+            ],
+            top_k=max(len(context), settings.query_top_k),
+        )
         return {
             "query_result": _query_result_with_context(
                 query_result,
                 context,
                 synthesis=rationale,
                 new_node_ids=[],
+                evidence_context=evidence_context,
             )
         }
 
@@ -452,12 +488,20 @@ async def expand_query_node(state: MainState) -> dict:
     result = await pipeline_graph.ainvoke(pipeline_input)
 
     new_node_ids = [n["id"] for n in result.get("result_nodes", [])]
+    next_context = [
+        *context,
+        *[
+            node for node in result.get("result_nodes", [])
+            if node.get("id") in new_node_ids
+        ],
+    ]
     return {
         "nodes": result.get("result_nodes", []),
         "edges": result.get("result_edges", []),
         "sources": result.get("result_sources", []),
+        "query_context": next_context,
         "query_result": _query_result_with_context(
-            query_result, context, new_node_ids=new_node_ids
+            query_result, next_context, new_node_ids=new_node_ids
         ),
     }
 
@@ -519,6 +563,13 @@ def postprocess_main_node(state: MainState) -> dict:
     }
 
 
+def route_after_semantic_links(state: MainState) -> str:
+    query_result = state.get("query_result") or {}
+    if query_result.get("action") == "expand" and not query_result.get("synthesis"):
+        return "answer_query"
+    return "synthesize_initial_answer"
+
+
 def _make_checkpointer():
     return make_checkpointer()
 
@@ -551,7 +602,14 @@ def build_graph():
     )
     builder.add_edge("postprocess", "precompute_embeddings")
     builder.add_edge("precompute_embeddings", "semantic_links")
-    builder.add_edge("semantic_links", "synthesize_initial_answer")
+    builder.add_conditional_edges(
+        "semantic_links",
+        route_after_semantic_links,
+        {
+            "answer_query": "answer_query",
+            "synthesize_initial_answer": "synthesize_initial_answer",
+        },
+    )
     builder.add_edge("synthesize_initial_answer", "build_complete")
     builder.add_edge("build_complete", "classify_query")
     builder.add_conditional_edges(

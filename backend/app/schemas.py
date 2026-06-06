@@ -73,6 +73,7 @@ class ExpansionNode(BaseModel):
     id: str
     label: str
     summary: str
+    verbose_detail: Optional[str] = None
     sources: list[Source]
     support_level: SupportLevel
     layer: str
@@ -117,6 +118,7 @@ class GraphNode(BaseModel):
     label: str
     layer: str
     summary: str
+    verbose_detail: Optional[str] = None
     source_ids: list[int]
     support_level: SupportLevel
     parent_id: Optional[str] = None
@@ -151,6 +153,56 @@ class QueryAgentOutput(BaseModel):
     action: QueryAction
     target_node_id: Optional[str] = None
     rationale: str
+
+
+class EvidenceRetrievedNode(BaseModel):
+    id: str
+    label: str
+    summary: str
+    verbose_detail: Optional[str] = None
+    layer: str
+    source_ids: list[int] = Field(default_factory=list)
+    bm25_score: float = 0.0
+    semantic_score: float = 0.0
+    fusion_rank: Optional[int] = None
+    relevance_reason: str
+
+
+class EvidenceRetrievedEdge(BaseModel):
+    id: str
+    source: str
+    target: str
+    type: str
+    label: Optional[str] = None
+    reason: Optional[str] = None
+    source_ids: list[int] = Field(default_factory=list)
+
+
+class EvidenceCitation(BaseModel):
+    id: str
+    kind: Literal["node", "edge", "source"]
+    node_id: Optional[str] = None
+    edge_id: Optional[str] = None
+    source_id: Optional[int] = None
+    label: str
+    snippet: str
+
+
+class EvidenceFlowStep(BaseModel):
+    step: str
+    used_node_ids: list[str] = Field(default_factory=list)
+    used_edge_ids: list[str] = Field(default_factory=list)
+
+
+class EvidenceContext(BaseModel):
+    query: str
+    answer_mode: Literal["initial", "follow_up"]
+    retrieved_nodes: list[EvidenceRetrievedNode] = Field(default_factory=list)
+    retrieved_edges: list[EvidenceRetrievedEdge] = Field(default_factory=list)
+    citations: list[EvidenceCitation] = Field(default_factory=list)
+    flow: list[EvidenceFlowStep] = Field(default_factory=list)
+    used_node_ids: list[str] = Field(default_factory=list)
+    used_edge_ids: list[str] = Field(default_factory=list)
 
 
 class SemanticLinkDecision(BaseModel):

@@ -17,6 +17,7 @@ from app.graph import (
     synthesize_initial_answer_node,
     classify_query_node,
     route_query,
+    route_after_semantic_links,
     answer_query_node,
     expand_query_node,
 )
@@ -68,6 +69,8 @@ def _query_nodes() -> list[dict]:
             "label": "FlashAttention",
             "layer": "L0",
             "summary": "FlashAttention is an efficient attention algorithm.",
+            "verbose_detail": "FlashAttention reduces memory traffic with tiling.",
+            "source_ids": [1],
             "parent_id": None,
         },
         {
@@ -75,6 +78,8 @@ def _query_nodes() -> list[dict]:
             "label": "Mechanism",
             "layer": "L1",
             "summary": "Mechanism covers tiling and memory-aware attention computation.",
+            "verbose_detail": "Tiling keeps attention blocks near SRAM.",
+            "source_ids": [1],
             "parent_id": "flashattention",
         },
         {
@@ -82,6 +87,7 @@ def _query_nodes() -> list[dict]:
             "label": "Applications",
             "layer": "L1",
             "summary": "Applications include inference acceleration and long-context models.",
+            "source_ids": [2],
             "parent_id": "flashattention",
         },
     ]
@@ -94,8 +100,34 @@ def _query_state(**overrides: object) -> dict:
         query="How does TensorRT relate to FlashAttention?",
         nodes=_query_nodes(),
         edges=[
-            {"source": "mechanism", "target": "flashattention", "type": "part_of"},
-            {"source": "applications", "target": "flashattention", "type": "part_of"},
+            {
+                "source": "mechanism",
+                "target": "flashattention",
+                "type": "part_of",
+                "reason": "Mechanism is part of FlashAttention.",
+                "source_ids": [1],
+            },
+            {
+                "source": "applications",
+                "target": "flashattention",
+                "type": "part_of",
+                "reason": "Applications is part of FlashAttention.",
+                "source_ids": [2],
+            },
+        ],
+        sources=[
+            {
+                "local_id": 1,
+                "title": "FlashAttention paper",
+                "url": "https://arxiv.org/abs/2205.14135",
+                "publisher": "arXiv",
+            },
+            {
+                "local_id": 2,
+                "title": "Application note",
+                "url": "https://example.com/app",
+                "publisher": "Example",
+            },
         ],
         node_embeddings={
             "flashattention": [0.5, 0.5],
@@ -352,8 +384,13 @@ async def test_synthesize_initial_answer_uses_question_and_graph_context(
     answer = result["initial_answer"]
     assert answer["question"] == "explain flash attention"
     assert answer["synthesis"] == "FlashAttention uses SRAM tiling."
-    assert answer["supporting_nodes"][0]["id"] == "flashattention"
+    assert any(node["id"] == "flashattention" for node in answer["supporting_nodes"])
+    assert answer["evidence_context"]["answer_mode"] == "initial"
+    assert "flashattention" in answer["evidence_context"]["used_node_ids"]
+    assert answer["evidence_context"]["retrieved_nodes"][0]["verbose_detail"]
     user_prompt = fake.chat_messages[1]["content"]
+    assert "Evidence context" in user_prompt
+    assert '"retrieved_nodes"' in user_prompt
     assert "Question: explain flash attention" in user_prompt
     assert "FlashAttention is an efficient attention algorithm." in user_prompt
 
@@ -505,15 +542,27 @@ async def test_query_classifier_prompt_includes_node_ids_for_parent_selection(
 
     user_prompt = fake.parse_messages[1]["content"]
     assert "Graph topic: FlashAttention" in user_prompt
-    assert "id: mechanism" in user_prompt
-    assert "label: Mechanism" in user_prompt
-    assert "id: applications" in user_prompt
+    assert '"id": "mechanism"' in user_prompt
+    assert '"label": "Mechanism"' in user_prompt
+    assert '"id": "applications"' in user_prompt
 
 
 def test_route_query_sends_expand_to_expand_node() -> None:
     state = _base_main_state(query_result={"action": "expand"})
 
     assert route_query(state) == "expand_query"
+
+
+def test_route_after_semantic_links_answers_expanded_queries() -> None:
+    state = _base_main_state(query_result={"action": "expand", "new_node_ids": ["x"]})
+
+    assert route_after_semantic_links(state) == "answer_query"
+
+
+def test_route_after_semantic_links_synthesizes_initial_answers() -> None:
+    state = _base_main_state(query_result=None)
+
+    assert route_after_semantic_links(state) == "synthesize_initial_answer"
 
 
 @pytest.mark.parametrize("action", ["answered", "clarify"])
@@ -545,6 +594,8 @@ async def test_answer_query_node_normalizes_supporting_nodes_and_new_node_ids(
 
     query_result = result["query_result"]
     assert query_result["synthesis"] == "Tiling reduces memory traffic."
+    assert query_result["evidence_context"]["answer_mode"] == "follow_up"
+    assert query_result["evidence_context"]["used_node_ids"]
     assert query_result["supporting_nodes"] == [
         {
             "id": "flashattention",
