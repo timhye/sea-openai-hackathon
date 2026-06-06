@@ -35,6 +35,7 @@ class MainState(TypedDict, total=False):
     query: str | None
     query_context: list[dict[str, Any]] | None
     query_result: dict[str, Any] | None
+    query_history: Annotated[list[dict[str, Any]], merge_list]
 
 
 class PipelineState(TypedDict, total=False):

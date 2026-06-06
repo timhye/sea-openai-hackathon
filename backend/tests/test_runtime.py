@@ -38,6 +38,31 @@ def test_answer_query_returns_supporting_nodes() -> None:
     assert "mechanism" in result["synthesis"].lower()
 
 
+def test_answer_query_appends_history_turn() -> None:
+    runtime = InMemoryRuntime(load_settings())
+    record = runtime.create_run("FlashAttention", "know_name")
+
+    runtime.answer_query(record.run_id, "How does the mechanism work?")
+
+    history = runtime.get_thread(record.run_id)["history"]
+    assert len(history) == 1
+    assert history[0]["question"] == "How does the mechanism work?"
+    assert history[0]["action"] == "answered"
+    assert history[0]["node_ids"]
+
+
+def test_followup_query_uses_recent_history_for_retrieval() -> None:
+    runtime = InMemoryRuntime(load_settings())
+    record = runtime.create_run("FlashAttention", "know_name")
+    runtime.answer_query(record.run_id, "How does the mechanism work?")
+
+    result = runtime.answer_query(record.run_id, "Why is that useful?")
+
+    assert result["action"] == "answered"
+    assert result["supporting_nodes"]
+    assert len(runtime.get_thread(record.run_id)["history"]) == 2
+
+
 def test_answer_query_can_expand_graph() -> None:
     runtime = InMemoryRuntime(load_settings())
     record = runtime.create_run("FlashAttention", "know_name")
@@ -49,6 +74,14 @@ def test_answer_query_can_expand_graph() -> None:
     assert result["action"] == "expand"
     assert result["new_node_ids"]
     assert after == before + 1
+    assert runtime.get_thread(record.run_id)["history"][0]["node_ids"] == result["new_node_ids"]
+
+
+def test_thread_unknown_run_raises() -> None:
+    runtime = InMemoryRuntime(load_settings())
+
+    with pytest.raises(RunNotFoundError):
+        runtime.get_thread("missing")
 
 
 def test_unknown_run_raises() -> None:

@@ -112,6 +112,10 @@ class InMemoryRuntime:
     def get_graph(self, run_id: str) -> dict[str, list[dict[str, Any]]]:
         return _graph_payload(self.require_run(run_id).state)
 
+    def get_thread(self, run_id: str) -> dict[str, list[dict[str, Any]]]:
+        record = self.require_run(run_id)
+        return {"history": list(record.state.get("query_history", []))}
+
     def answer_query(self, run_id: str, question: str) -> dict[str, Any]:
         record = self.require_run(run_id)
         query = question.strip()
@@ -123,10 +127,15 @@ class InMemoryRuntime:
                 "synthesis": "Ask a specific question about the generated concept graph.",
                 "supporting_nodes": [],
             }
-            record.state["query_result"] = result
+            self._finish_query_turn(record, query, [], result)
             return result
 
-        matches = _retrieve_nodes(record.state, query, self._settings.query_top_k)
+        retrieval_text = _retrieval_text(
+            record.state,
+            query,
+            self._settings.query_history_turns,
+        )
+        matches = _retrieve_nodes(record.state, retrieval_text, self._settings.query_top_k)
         if not matches:
             result = {
                 "action": QueryAction.clarify.value,
@@ -135,16 +144,14 @@ class InMemoryRuntime:
                 "synthesis": "The current graph does not contain enough related context.",
                 "supporting_nodes": [],
             }
-            record.state["query_result"] = result
+            self._finish_query_turn(record, query, [], result)
             return result
 
         if _wants_expansion(query):
             result = self._expand_from_query(record, query, matches[0])
         else:
             result = _answer_from_context(query, matches)
-        record.state["query"] = query
-        record.state["query_context"] = matches
-        record.state["query_result"] = result
+        self._finish_query_turn(record, query, matches, result)
         return result
 
     def _expand_from_query(
@@ -215,6 +222,20 @@ class InMemoryRuntime:
         if requested is None:
             return self._settings.max_depth
         return max(1, min(requested, self._settings.max_depth))
+
+    def _finish_query_turn(
+        self,
+        record: RunRecord,
+        query: str,
+        context: list[dict[str, Any]],
+        result: dict[str, Any],
+    ) -> None:
+        record.state["query"] = query
+        record.state["query_context"] = context
+        record.state["query_result"] = result
+        record.state.setdefault("query_history", []).append(
+            _history_turn(query, result, context)
+        )
 
 
 def _deterministic_expansion(
@@ -327,6 +348,19 @@ def _retrieve_nodes(
     return [node for _, node in scored[:limit]]
 
 
+def _retrieval_text(
+    state: dict[str, Any],
+    query: str,
+    history_turns: int,
+) -> str:
+    recent = state.get("query_history", [])[-history_turns:]
+    history_text = " ".join(
+        f"{turn.get('question', '')} {turn.get('answer', '')}"
+        for turn in recent
+    )
+    return f"{history_text} {query}".strip()
+
+
 def _answer_from_context(
     query: str,
     nodes: list[dict[str, Any]],
@@ -354,6 +388,27 @@ def _supporting_node(node: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _history_turn(
+    query: str,
+    result: dict[str, Any],
+    context: list[dict[str, Any]],
+) -> dict[str, Any]:
+    supporting_ids = [
+        node["id"]
+        for node in result.get("supporting_nodes", [])
+        if node.get("id")
+    ]
+    if not supporting_ids:
+        supporting_ids = [node["id"] for node in context[:3]]
+
+    return {
+        "question": query,
+        "answer": result.get("synthesis", ""),
+        "action": result.get("action", QueryAction.clarify.value),
+        "node_ids": list(result.get("new_node_ids") or supporting_ids),
+    }
+
+
 def _followup_node(
     concept: str,
     parent: dict[str, Any],
@@ -371,7 +426,12 @@ def _followup_node(
 
 
 def _wants_expansion(query: str) -> bool:
-    return bool(re.search(r"\b(expand|deeper|more detail|drill down)\b", query.lower()))
+    return bool(
+        re.search(
+            r"\b(expand|deeper|more|more detail|tell me more|drill down)\b",
+            query.lower(),
+        )
+    )
 
 
 def _next_layer(layer: str) -> str:

@@ -108,6 +108,7 @@ def build_initial_state(
         "query": None,
         "query_context": None,
         "query_result": None,
+        "query_history": [],
     }
 
 

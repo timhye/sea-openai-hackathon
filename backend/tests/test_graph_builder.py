@@ -21,6 +21,7 @@ def test_build_initial_state_creates_target_and_anchors() -> None:
 
     assert state["current_layer"] == 2
     assert state["stage"] == "building"
+    assert state["query_history"] == []
     assert [node["layer"] for node in state["nodes"]].count("L0") == 1
     assert [node["layer"] for node in state["nodes"]].count("L1") == len(ANCHORS)
     assert len(state["bfs_candidates"]) == len(ANCHORS)

@@ -72,11 +72,29 @@ def test_post_query_returns_answer() -> None:
     assert response.json()["action"] == "answered"
 
 
+def test_get_thread_returns_query_history() -> None:
+    client = TestClient(app)
+    run_id = client.post(
+        "/run",
+        json={"concept": "FlashAttention", "familiarity": "know_name"},
+    ).json()["run_id"]
+    client.post(
+        "/query",
+        json={"run_id": run_id, "question": "How does the mechanism work?"},
+    )
+
+    response = client.get(f"/thread/{run_id}")
+
+    assert response.status_code == 200
+    assert response.json()["history"][0]["question"] == "How does the mechanism work?"
+
+
 def test_unknown_run_returns_404() -> None:
     client = TestClient(app)
 
     assert client.get("/status/missing").status_code == 404
     assert client.get("/graph/missing").status_code == 404
+    assert client.get("/thread/missing").status_code == 404
     assert client.post("/query", json={"run_id": "missing", "question": "q"}).status_code == 404
 
 

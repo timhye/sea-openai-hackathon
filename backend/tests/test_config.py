@@ -8,6 +8,7 @@ def test_settings_import_without_openai_key() -> None:
 
     assert settings.openai_api_key == ""
     assert settings.max_depth == 3
+    assert settings.query_history_turns == 3
 
 
 def test_settings_accept_safe_overrides() -> None:

@@ -67,6 +67,14 @@ def graph(run_id: str) -> dict:
         raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}") from exc
 
 
+@app.get("/thread/{run_id}")
+def thread(run_id: str) -> dict:
+    try:
+        return runtime.get_thread(run_id)
+    except RunNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}") from exc
+
+
 @app.post("/query")
 def query(body: QueryRequest) -> dict:
     try:

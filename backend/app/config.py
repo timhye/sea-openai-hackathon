@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     max_children_l2: int = Field(default=4, ge=1, le=8)
     max_children_l3: int = Field(default=3, ge=1, le=8)
     query_top_k: int = Field(default=5, ge=1, le=20)
+    query_history_turns: int = Field(default=3, ge=1, le=10)
 
     model_config = SettingsConfigDict(
         env_file=".env",
