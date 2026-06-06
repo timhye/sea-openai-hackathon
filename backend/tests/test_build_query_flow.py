@@ -69,8 +69,12 @@ async def _parse(**kwargs):
 
 
 async def _chat_create(**kwargs):
-    # reconcile_node expects JSON; answer_query just uses the content as synthesis.
-    content = '{"merges": [], "cross_links": []}'
+    # reconcile_node expects JSON; answer synthesis uses prose.
+    system_prompt = kwargs.get("messages", [{}])[0].get("content", "")
+    if "synthesis agent" in system_prompt:
+        content = "FlashAttention reduces attention memory traffic using graph-grounded tiling."
+    else:
+        content = '{"merges": [], "cross_links": []}'
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
 
 
@@ -102,6 +106,8 @@ def _initial_state(concept="FlashAttention", max_depth=3):
         "bfs_candidates": [],
         "node_embeddings": {},
         "stage": "building",
+        "initial_question": concept,
+        "initial_answer": None,
         "query": None,
         "query_context": None,
         "query_result": None,
@@ -130,12 +136,37 @@ async def test_build_parks_at_interrupt(patched):
     v = state.values
     # build finished and parked: stage set by precompute_embeddings
     assert v["stage"] == "complete"
+    assert v["initial_answer"]["synthesis"].startswith("FlashAttention reduces")
     # real L2 nodes were produced by the fanned-out pipeline
     assert any(n.get("layer") == "L2" for n in v["nodes"]), "no L2 nodes built"
     # no query has been asked yet
     assert v.get("query_result") is None
     # graph is genuinely parked (a pending task remains)
     assert state.next, "graph did not park — expected a pending node"
+
+
+@pytest.mark.asyncio
+async def test_build_initial_answer_preserves_question_and_support(patched):
+    from app.graph import compiled_graph
+
+    config = {"configurable": {"thread_id": "flow-initial-answer"}}
+    await compiled_graph.ainvoke(
+        {
+            **_initial_state(concept="FlashAttention"),
+            "initial_question": "explain flash attention",
+        },
+        config,
+    )
+
+    state = await compiled_graph.aget_state(config)
+    initial_answer = state.values.get("initial_answer")
+
+    assert initial_answer["question"] == "explain flash attention"
+    assert initial_answer["synthesis"] == (
+        "FlashAttention reduces attention memory traffic using graph-grounded tiling."
+    )
+    assert initial_answer["supporting_nodes"]
+    assert initial_answer["supporting_nodes"][0]["id"] == "flashattention"
 
 
 @pytest.mark.asyncio

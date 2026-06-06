@@ -1,13 +1,11 @@
 "use client";
 
 import { Sparkles } from "lucide-react";
-import {
-  ChatMessage as ChatMessageType,
-  ConceptNode,
-} from "@/types/conceptGraph";
+import { ChatMessage as ChatMessageType } from "@/types/conceptGraph";
 import { ArtifactRenderer } from "@/components/ArtifactRenderer";
 import { WorkingIndicator } from "@/components/WorkingIndicator";
 import { useChatStore } from "@/store/useChatStore";
+import { uniqueCitedNodes } from "@/utils/chatCitations";
 
 interface ChatMessageProps {
   message: ChatMessageType;
@@ -29,10 +27,7 @@ export function ChatMessage({ message }: ChatMessageProps) {
     );
   }
 
-  const citedNodes =
-    message.citedNodeIds
-      ?.map((nodeId) => activeGraph?.nodes.find((node) => node.id === nodeId))
-      .filter((node): node is ConceptNode => Boolean(node)) ?? [];
+  const citedNodes = uniqueCitedNodes(message.citedNodeIds, activeGraph?.nodes ?? []);
   const canRestoreGraphView = Boolean(message.graphView || message.citedNodeIds?.length);
 
   return (

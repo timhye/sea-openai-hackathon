@@ -107,6 +107,17 @@ function applyEvent(ev) {
     case "complete":
       $("status").textContent = "complete — ready for queries";
       $("ask").disabled = false;
+      if (runId) {
+        fetch(`/graph/${runId}`)
+          .then((resp) => resp.ok ? resp.json() : null)
+          .then((data) => {
+            const initialAnswer = data?.initial_answer;
+            if (initialAnswer?.synthesis) {
+              $("answer").textContent = initialAnswer.synthesis;
+            }
+          })
+          .catch(() => {});
+      }
       break;
     case "error":
       $("status").textContent = "error: " + ev.data.message;

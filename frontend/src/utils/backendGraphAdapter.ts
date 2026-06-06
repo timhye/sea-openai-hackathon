@@ -15,7 +15,7 @@ import {
 } from "@/types/conceptGraph";
 
 export function emptyBackendSnapshot(): BackendGraphSnapshot {
-  return { nodes: [], edges: [], sources: [] };
+  return { nodes: [], edges: [], sources: [], initial_answer: null };
 }
 
 export function applyBackendStreamEvent(
@@ -128,6 +128,14 @@ function cloneSnapshot(snapshot: BackendGraphSnapshot): BackendGraphSnapshot {
     nodes: snapshot.nodes.map((node) => ({ ...node, sources: node.sources?.map((source) => ({ ...source })) })),
     edges: snapshot.edges.map((edge) => ({ ...edge })),
     sources: snapshot.sources.map((source) => ({ ...source })),
+    initial_answer: snapshot.initial_answer
+      ? {
+          ...snapshot.initial_answer,
+          supporting_nodes: snapshot.initial_answer.supporting_nodes?.map((node) => ({
+            ...node,
+          })),
+        }
+      : snapshot.initial_answer ?? null,
   };
 }
 
