@@ -11,7 +11,6 @@ export function NodeDetailDrawer() {
   const isDrawerOpen = useChatStore((state) => state.isDrawerOpen);
   const activeGraph = useChatStore((state) => state.activeGraph);
   const closeDrawer = useChatStore((state) => state.closeDrawer);
-  const expandNode = useChatStore((state) => state.expandNode);
   const submitTopic = useChatStore((state) => state.submitTopic);
   const focusNode = useChatStore((state) => state.focusNode);
   const citationsRef = useRef<HTMLElement | null>(null);
@@ -136,7 +135,7 @@ export function NodeDetailDrawer() {
                 </div>
               ) : (
                 <p className="rounded-2xl bg-slate-50 p-4 text-sm leading-6 text-slate-500">
-                  No child concepts in this mock branch yet.
+                  No child concepts in this branch yet.
                 </p>
               )}
             </section>
@@ -163,39 +162,52 @@ export function NodeDetailDrawer() {
 
             <section ref={citationsRef}>
               <h4 className="mb-3 text-sm font-extrabold text-slate-800">
-                Placeholder sources
+                Sources
               </h4>
 
-              <div className="space-y-2">
-                {(selectedNode.sources ?? [
-                  {
-                    title: "Source placeholder",
-                    type: "placeholder",
-                  },
-                ]).map((source, index) => (
-                  <div
-                    key={`${source.title}-${index}`}
-                    className="rounded-2xl border border-slate-200 bg-white p-4"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="mt-0.5 rounded-xl bg-indigo-50 p-2 text-indigo-600">
-                        <BookOpen size={16} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold text-slate-900">
-                          {source.title}
+              {selectedNode.sources && selectedNode.sources.length > 0 ? (
+                <div className="space-y-2">
+                  {selectedNode.sources.map((source, index) => (
+                    <div
+                      key={`${source.title}-${index}`}
+                      className="rounded-2xl border border-slate-200 bg-white p-4"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="mt-0.5 rounded-xl bg-indigo-50 p-2 text-indigo-600">
+                          <BookOpen size={16} />
                         </div>
-                        <div className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                          {source.type}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold text-slate-900">
+                            {source.title}
+                          </div>
+                          <div className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                            {source.type}
+                          </div>
                         </div>
+                        {source.url ? (
+                          <ExternalLink className="text-slate-300" size={15} />
+                        ) : null}
                       </div>
-                      {source.url ? (
-                        <ExternalLink className="text-slate-300" size={15} />
-                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 rounded-xl bg-slate-100 p-2 text-slate-500">
+                      <BookOpen size={16} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-slate-900">
+                        No source details available
+                      </div>
+                      <div className="mt-1 text-sm leading-5 text-slate-500">
+                        This node did not include citation metadata.
+                      </div>
                     </div>
                   </div>
-                ))}
-              </div>
+                </div>
+              )}
             </section>
           </div>
 
@@ -211,7 +223,7 @@ export function NodeDetailDrawer() {
               </button>
               <button
                 type="button"
-                onClick={() => void expandNode(selectedNode)}
+                onClick={() => void submitTopic(`Go deeper on ${selectedNode.label}`)}
                 className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-indigo-600 px-3 py-3 text-xs font-bold text-white shadow-lg shadow-indigo-600/20 transition hover:-translate-y-0.5 hover:bg-indigo-500"
               >
                 <GitBranchPlus size={15} strokeWidth={2.5} />

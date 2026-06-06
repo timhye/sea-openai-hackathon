@@ -8,6 +8,7 @@ import {
   getDescendantNodeIds,
   getNodePath,
   routeQueryToGraph,
+  shouldShowEdgeLabel,
 } from "../src/utils/graphView";
 
 test("query focus keeps context while dimming unrelated branches", () => {
@@ -69,4 +70,39 @@ test("node paths return the root-to-node breadcrumb", () => {
     "FlashAttention",
     "SRAM tiling",
   ]);
+});
+
+test("semantic edge labels hide in overview and show for focused context", () => {
+  const overview = createOverviewGraphView(flashAttentionGraph);
+  const focused = {
+    ...overview,
+    mode: "focus" as const,
+    focusedNodeIds: ["sram-tiling", "online-softmax"],
+    highlightedNodeIds: ["sram-tiling"],
+  };
+
+  expect(
+    shouldShowEdgeLabel({
+      relation: "part_of",
+      source: "flashattention",
+      target: "sram-tiling",
+      graphView: overview,
+    }),
+  ).toBe(true);
+  expect(
+    shouldShowEdgeLabel({
+      relation: "explains",
+      source: "sram-tiling",
+      target: "online-softmax",
+      graphView: overview,
+    }),
+  ).toBe(false);
+  expect(
+    shouldShowEdgeLabel({
+      relation: "explains",
+      source: "sram-tiling",
+      target: "online-softmax",
+      graphView: focused,
+    }),
+  ).toBe(true);
 });

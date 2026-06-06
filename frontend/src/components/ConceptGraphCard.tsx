@@ -26,13 +26,14 @@ import "@xyflow/react/dist/style.css";
 import {
   ConceptGraph,
   ConceptNode,
+  ConceptRelationType,
   GraphViewState,
   NodeVisualRole,
 } from "@/types/conceptGraph";
 import { ConceptNodeCard } from "@/components/ConceptNodeCard";
 import { ConceptFlowNode, createElkLayout } from "@/utils/elkLayout";
 import { useChatStore } from "@/store/useChatStore";
-import { getNodePath } from "@/utils/graphView";
+import { getNodePath, shouldShowEdgeLabel } from "@/utils/graphView";
 
 interface ConceptGraphCardProps {
   graph: ConceptGraph;
@@ -66,6 +67,12 @@ export function ConceptGraphCard({ graph, graphView, status }: ConceptGraphCardP
 
   useEffect(() => {
     let mounted = true;
+
+    queueMicrotask(() => {
+      if (!mounted) return;
+      setNodes([]);
+      setEdges([]);
+    });
 
     createElkLayout(graph).then((layout) => {
       if (!mounted) return;
@@ -372,7 +379,19 @@ function applyGraphViewToEdges(
   edges: Edge[],
   graphView?: GraphViewState | null,
 ): Edge[] {
-  if (!graphView || graphView.mode === "overview") return edges;
+  if (!graphView || graphView.mode === "overview") {
+    return edges.map((edge) => ({
+      ...edge,
+      label: shouldShowEdgeLabel({
+        relation: getEdgeRelation(edge),
+        source: edge.source,
+        target: edge.target,
+        graphView,
+      })
+        ? edge.label
+        : undefined,
+    }));
+  }
 
   const focusedNodeIds = new Set(graphView.focusedNodeIds);
   const highlightedNodeIds = new Set(graphView.highlightedNodeIds);
@@ -386,6 +405,14 @@ function applyGraphViewToEdges(
 
     return {
       ...edge,
+      label: shouldShowEdgeLabel({
+        relation: getEdgeRelation(edge),
+        source: edge.source,
+        target: edge.target,
+        graphView,
+      })
+        ? edge.label
+        : undefined,
       animated: isHighlighted,
       style: {
         ...edge.style,
@@ -406,6 +433,10 @@ function applyGraphViewToEdges(
       },
     };
   });
+}
+
+function getEdgeRelation(edge: Edge): ConceptRelationType | undefined {
+  return edge.data?.relation as ConceptRelationType | undefined;
 }
 
 function getVisualRole(

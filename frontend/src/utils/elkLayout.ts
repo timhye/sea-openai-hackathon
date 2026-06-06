@@ -258,6 +258,9 @@ function createFlowEdges(graph: ConceptGraph): Edge[] {
     sourceHandle: "source-bottom",
     targetHandle: "target-top",
     type: "smoothstep",
+    data: {
+      relation: edge.relation,
+    },
     label: edge.label,
     animated: false,
     markerEnd: {
