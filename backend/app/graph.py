@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import math
 import sqlite3
 from pathlib import Path
-from langgraph.graph import StateGraph, START, END
+
+from langgraph.graph import StateGraph, START
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import interrupt, Send
 
@@ -26,19 +29,29 @@ _L1_ANCHORS = [
 def initialize_node(state: dict) -> dict:
     concept = state["concept"]
     l0_id = concept.lower().replace(" ", "_")
-    l0 = {"id": l0_id, "label": concept, "layer": "L0", "summary": f"The concept of {concept}.", "sources": [], "support_level": "strong", "parent_id": None}
+    l0 = {
+        "id": l0_id,
+        "label": concept,
+        "layer": "L0",
+        "summary": f"The concept of {concept}.",
+        "sources": [],
+        "support_level": "strong",
+        "parent_id": None,
+    }
 
     anchors = []
     for anchor_id, anchor_label in _L1_ANCHORS:
-        anchors.append({
-            "id": anchor_id,
-            "label": anchor_label,
-            "layer": "L1",
-            "summary": f"{anchor_label} of {concept}.",
-            "sources": [],
-            "support_level": "strong",
-            "parent_id": l0_id,
-        })
+        anchors.append(
+            {
+                "id": anchor_id,
+                "label": anchor_label,
+                "layer": "L1",
+                "summary": f"{anchor_label} of {concept}.",
+                "sources": [],
+                "support_level": "strong",
+                "parent_id": l0_id,
+            }
+        )
 
     return {
         "nodes": [l0] + anchors,
@@ -53,19 +66,22 @@ def initialize_node(state: dict) -> dict:
 def _make_sends(state: MainState) -> list[Send]:
     layer = f"L{state['current_layer']}"
     return [
-        Send("pipeline_subgraph", {
-            "concept": state["concept"],
-            "parent_id": node["id"],
-            "parent_label": node.get("label", node["id"]),
-            "parent_summary": node.get("summary", ""),
-            "parent_edge_type": "explains",
-            "layer": layer,
-            "findings": [],
-            "expansion": None,
-            "result_nodes": [],
-            "result_edges": [],
-            "result_sources": [],
-        })
+        Send(
+            "pipeline_subgraph",
+            {
+                "concept": state["concept"],
+                "parent_id": node["id"],
+                "parent_label": node.get("label", node["id"]),
+                "parent_summary": node.get("summary", ""),
+                "parent_edge_type": "explains",
+                "layer": layer,
+                "findings": [],
+                "expansion": None,
+                "result_nodes": [],
+                "result_edges": [],
+                "result_sources": [],
+            },
+        )
         for node in state["bfs_candidates"]
     ]
 
@@ -74,7 +90,7 @@ _PRIORITY_WEIGHT = {"high": 1.0, "medium": 0.5, "low": 0.1}
 
 
 def bfs_score(node: dict) -> float:
-    # Ranks within the EXPAND_DEEPER pool only — continue_signal filtering happens in advance_layer_node
+    # Ranks within the EXPAND_DEEPER pool only; continue_signal filtering happens in advance_layer_node.
     priority = _PRIORITY_WEIGHT.get(node.get("branch_priority", "low"), 0.1)
     source_count = len(node.get("sources", []))
     source_score = min(source_count / 3.0, 1.0) * 0.2
@@ -86,7 +102,7 @@ def advance_layer_node(state: MainState) -> dict:
     layer_nodes = [n for n in state["nodes"] if n.get("layer") == f"L{current}"]
     expandable = [n for n in layer_nodes if n.get("continue_signal") == "EXPAND_DEEPER"]
     scored = sorted(expandable, key=bfs_score, reverse=True)
-    candidates = scored[:settings.bfs_k]
+    candidates = scored[: settings.bfs_k]
     return {
         "current_layer": current + 1,
         "bfs_candidates": candidates,
@@ -110,7 +126,9 @@ async def precompute_embeddings_node(state: MainState) -> dict:
         return {"node_embeddings": {}, "stage": "complete"}
 
     summaries = [n.get("summary", "") for n in nodes]
-    resp = await client.embeddings.create(model=settings.embedding_model, input=summaries)
+    resp = await client.embeddings.create(
+        model=settings.embedding_model, input=summaries
+    )
     embeddings = {nodes[i]["id"]: resp.data[i].embedding for i in range(len(nodes))}
     return {"node_embeddings": embeddings, "stage": "complete"}
 
@@ -138,6 +156,77 @@ def _rrf_fuse(ranking_a: list[str], ranking_b: list[str], k: int = 60) -> list[s
     return sorted(scores.keys(), key=lambda x: scores[x], reverse=True)
 
 
+def _format_query_context(concept: str, context: list[dict]) -> str:
+    lines = [f"Graph topic: {concept}", "Context nodes:"]
+    if not context:
+        lines.append("- none")
+        return "\n".join(lines)
+
+    for node in context:
+        parts = [
+            f"- id: {node['id']}",
+            f"  label: {node.get('label', node['id'])}",
+            f"  layer: {node.get('layer', '')}",
+            f"  summary: {node.get('summary', '')}",
+        ]
+        parent_id = node.get("parent_id")
+        if parent_id:
+            parts.append(f"  parent_id: {parent_id}")
+        lines.extend(parts)
+    return "\n".join(lines)
+
+
+def _supporting_nodes(context: list[dict], limit: int = 3) -> list[dict]:
+    return [
+        {
+            "id": node["id"],
+            "label": node.get("label", node["id"]),
+            "summary": node.get("summary", ""),
+        }
+        for node in context[:limit]
+    ]
+
+
+def _query_result_with_context(
+    query_result: dict | None,
+    context: list[dict],
+    *,
+    synthesis: str | None = None,
+    new_node_ids: list[str] | None = None,
+) -> dict:
+    result = dict(query_result or {})
+    if synthesis is not None:
+        result["synthesis"] = synthesis
+    result["supporting_nodes"] = _supporting_nodes(context)
+    result["new_node_ids"] = list(
+        new_node_ids if new_node_ids is not None else result.get("new_node_ids", [])
+    )
+    return result
+
+
+def _find_node(nodes: list[dict], node_id: object) -> dict | None:
+    if not isinstance(node_id, str):
+        return None
+    return next((node for node in nodes if node.get("id") == node_id), None)
+
+
+def _first_context_node(nodes: list[dict], context: list[dict]) -> dict | None:
+    for context_node in context:
+        node = _find_node(nodes, context_node.get("id"))
+        if node is not None:
+            return node
+    return None
+
+
+def _append_sentence(text: object, sentence: str) -> str:
+    current = str(text or "").strip()
+    if not current:
+        return sentence
+    if current.endswith("."):
+        return f"{current} {sentence}"
+    return f"{current}. {sentence}"
+
+
 async def classify_query_node(state: MainState) -> dict:
     from rank_bm25 import BM25Okapi
 
@@ -148,9 +237,14 @@ async def classify_query_node(state: MainState) -> dict:
     corpus = [n.get("summary", "").split() for n in nodes]
     bm25 = BM25Okapi(corpus)
     bm25_scores = bm25.get_scores(query.split())
-    bm25_ranking = [nodes[i]["id"] for i in sorted(range(len(nodes)), key=lambda x: bm25_scores[x], reverse=True)]
+    bm25_ranking = [
+        nodes[i]["id"]
+        for i in sorted(range(len(nodes)), key=lambda x: bm25_scores[x], reverse=True)
+    ]
 
-    query_emb_resp = await client.embeddings.create(model=settings.embedding_model, input=query)
+    query_emb_resp = await client.embeddings.create(
+        model=settings.embedding_model, input=query
+    )
     query_emb = query_emb_resp.data[0].embedding
     cosine_ranking = sorted(
         state["node_embeddings"].keys(),
@@ -177,12 +271,15 @@ async def classify_query_node(state: MainState) -> dict:
             neighbors.append(neighbor)
     context = top_nodes + neighbors[:5]
 
-    context_text = "\n\n".join(f"Node: {n['label']}\n{n.get('summary', '')}" for n in context)
+    context_text = _format_query_context(state["concept"], context)
     resp = await client.beta.chat.completions.parse(
         model=settings.cheap_model,
         messages=[
             {"role": "system", "content": load_prompt("query", "v1_classify")},
-            {"role": "user", "content": f"Graph context:\n{context_text}\n\nQuestion: {query}"},
+            {
+                "role": "user",
+                "content": f"Graph context:\n{context_text}\n\nQuestion: {query}",
+            },
         ],
         response_format=QueryAgentOutput,
     )
@@ -209,35 +306,76 @@ def route_query(state: MainState) -> str:
 async def answer_query_node(state: MainState) -> dict:
     client = get_client()
     context = state.get("query_context") or []
-    context_text = "\n\n".join(f"{n['label']}: {n.get('summary', '')}" for n in context[:3])
-    action = (state.get("query_result") or {}).get("action", "answered")
+    context_text = "\n\n".join(
+        f"{n['label']}: {n.get('summary', '')}" for n in context[:3]
+    )
+    query_result = state.get("query_result") or {}
+    action = query_result.get("action", "answered")
 
     if action == "clarify":
-        synthesis = (state.get("query_result") or {}).get("rationale", "")
+        synthesis = query_result.get("rationale", "")
     else:
         resp = await client.chat.completions.create(
             model=settings.cheap_model,
             messages=[
                 {"role": "system", "content": load_prompt("query", "v1_answer")},
-                {"role": "user", "content": f"Context:\n{context_text}\n\nQuestion: {state.get('query')}"},
+                {
+                    "role": "user",
+                    "content": f"Context:\n{context_text}\n\nQuestion: {state.get('query')}",
+                },
             ],
         )
-        synthesis = resp.choices[0].message.content
+        synthesis = resp.choices[0].message.content or ""
 
     return {
-        "query_result": {
-            **(state.get("query_result") or {}),
-            "synthesis": synthesis,
-            "supporting_nodes": [{"id": n["id"], "label": n["label"], "summary": n.get("summary", "")} for n in context[:3]],
-        }
+        "query_result": _query_result_with_context(
+            query_result,
+            context,
+            synthesis=synthesis,
+            new_node_ids=[],
+        )
     }
 
 
 async def expand_query_node(state: MainState) -> dict:
-    target_id = (state.get("query_result") or {}).get("target_node_id")
-    target_node = next((n for n in state["nodes"] if n["id"] == target_id), None)
+    query_result = dict(state.get("query_result") or {})
+    context = state.get("query_context") or []
+    target_id = query_result.get("target_node_id")
+    target_node = _find_node(state["nodes"], target_id)
+    fallback_used = False
+
     if target_node is None:
-        return {}
+        target_node = _first_context_node(state["nodes"], context)
+        fallback_used = target_node is not None
+
+    if target_node is None:
+        rationale = _append_sentence(
+            query_result.get("rationale", ""),
+            "I could not expand the graph because no valid target node was available.",
+        )
+        query_result = {
+            **query_result,
+            "action": "clarify",
+            "rationale": rationale,
+        }
+        return {
+            "query_result": _query_result_with_context(
+                query_result,
+                context,
+                synthesis=rationale,
+                new_node_ids=[],
+            )
+        }
+
+    if fallback_used:
+        query_result["target_node_id"] = target_node["id"]
+        query_result["rationale"] = _append_sentence(
+            query_result.get("rationale", ""),
+            (
+                f"Using {target_node.get('label', target_node['id'])} as the expansion parent "
+                "because the classifier did not provide a valid target node."
+            ),
+        )
 
     target_layer_num = int(target_node.get("layer", "L2")[1:])
     next_layer = f"L{target_layer_num + 1}"
@@ -262,10 +400,9 @@ async def expand_query_node(state: MainState) -> dict:
         "nodes": result.get("result_nodes", []),
         "edges": result.get("result_edges", []),
         "sources": result.get("result_sources", []),
-        "query_result": {
-            **(state.get("query_result") or {}),
-            "new_node_ids": new_node_ids,
-        },
+        "query_result": _query_result_with_context(
+            query_result, context, new_node_ids=new_node_ids
+        ),
     }
 
 
@@ -275,7 +412,9 @@ async def reembed_node(state: MainState) -> dict:
     if not nodes:
         return {}
     summaries = [n.get("summary", "") for n in nodes]
-    resp = await client.embeddings.create(model=settings.embedding_model, input=summaries)
+    resp = await client.embeddings.create(
+        model=settings.embedding_model, input=summaries
+    )
     embeddings = {nodes[i]["id"]: resp.data[i].embedding for i in range(len(nodes))}
     return {"node_embeddings": embeddings}
 
@@ -355,20 +494,26 @@ def build_graph():
     builder.add_node("reembed", reembed_node)
 
     builder.add_edge(START, "initialize")
-    # _make_sends returns list[Send] — LangGraph dispatches all in parallel, joins at reconcile
+    # _make_sends returns list[Send]; LangGraph dispatches all in parallel, joins at reconcile.
     builder.add_conditional_edges("initialize", _make_sends, ["pipeline_subgraph"])
     builder.add_edge("pipeline_subgraph", "reconcile")
     builder.add_edge("reconcile", "advance_layer")
     # route_advance_layer returns list[Send] (loop) or "postprocess" (exit)
-    builder.add_conditional_edges("advance_layer", route_advance_layer, ["pipeline_subgraph", "postprocess"])
+    builder.add_conditional_edges(
+        "advance_layer", route_advance_layer, ["pipeline_subgraph", "postprocess"]
+    )
     builder.add_edge("postprocess", "precompute_embeddings")
     builder.add_edge("precompute_embeddings", "semantic_links")
     builder.add_edge("semantic_links", "build_complete")
     builder.add_edge("build_complete", "classify_query")
-    builder.add_conditional_edges("classify_query", route_query, {
-        "answer_query": "answer_query",
-        "expand_query": "expand_query",
-    })
+    builder.add_conditional_edges(
+        "classify_query",
+        route_query,
+        {
+            "answer_query": "answer_query",
+            "expand_query": "expand_query",
+        },
+    )
     builder.add_edge("answer_query", "build_complete")
     builder.add_edge("expand_query", "reembed")
     builder.add_edge("reembed", "semantic_links")
