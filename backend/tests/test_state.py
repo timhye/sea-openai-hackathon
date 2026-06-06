@@ -14,7 +14,8 @@ def test_main_state_has_required_fields():
     required = {
         "concept", "familiarity", "max_depth", "current_layer",
         "nodes", "edges", "sources", "bfs_candidates",
-        "node_embeddings", "stage", "query", "query_context", "query_result",
+        "node_embeddings", "stage", "initial_question", "initial_answer",
+        "query", "query_context", "query_result",
     }
     assert required.issubset(hints.keys())
 

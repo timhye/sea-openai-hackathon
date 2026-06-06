@@ -48,6 +48,8 @@ def _state(**overrides):
             "memory_bandwidth": [0.96, 0.04, 0.0],
         },
         "stage": "complete",
+        "initial_question": None,
+        "initial_answer": None,
         "query": None,
         "query_context": None,
         "query_result": None,

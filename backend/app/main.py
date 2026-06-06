@@ -67,6 +67,7 @@ def _launch_build(run_id: str, state: dict, config: dict) -> asyncio.Task:
 class RunRequest(BaseModel):
     concept: str
     familiarity: str
+    question: str | None = None
     # Omit to use the configured depth (config/config.yaml). A request may ask for a
     # shallower build, but settings.max_depth is the ceiling — see _resolve_max_depth.
     max_depth: int | None = None
@@ -119,6 +120,7 @@ def _graph_payload(values: dict) -> dict:
         "nodes": values.get("nodes", []),
         "edges": values.get("edges", []),
         "sources": values.get("sources", []),
+        "initial_answer": values.get("initial_answer"),
     }
 
 
@@ -158,6 +160,8 @@ async def run(body: RunRequest):
             "bfs_candidates": [],
             "node_embeddings": {},
             "stage": "building",
+            "initial_question": body.question or body.concept,
+            "initial_answer": None,
             "query": None,
             "query_context": None,
             "query_result": None,

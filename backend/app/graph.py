@@ -194,6 +194,14 @@ def _supporting_nodes(context: list[dict], limit: int = 3) -> list[dict]:
     ]
 
 
+def _initial_answer_context(nodes: list[dict], limit: int = 8) -> list[dict]:
+    return [
+        node
+        for node in nodes
+        if node.get("id") and node.get("label") and node.get("summary")
+    ][:limit]
+
+
 def _query_result_with_context(
     query_result: dict | None,
     context: list[dict],
@@ -232,6 +240,49 @@ def _append_sentence(text: object, sentence: str) -> str:
     if current.endswith("."):
         return f"{current} {sentence}"
     return f"{current}. {sentence}"
+
+
+async def synthesize_initial_answer_node(state: MainState) -> dict:
+    if state.get("initial_answer"):
+        return {}
+
+    question = str(state.get("initial_question") or state.get("concept") or "").strip()
+    context = _initial_answer_context(state.get("nodes", []))
+    if not question:
+        return {}
+    if not context:
+        return {
+            "initial_answer": {
+                "question": question,
+                "synthesis": "I do not have enough graph context yet to answer.",
+                "supporting_nodes": [],
+            }
+        }
+
+    client = get_client()
+    context_text = "\n\n".join(
+        f"{node.get('label', node['id'])}: {node.get('summary', '')}"
+        for node in context
+    )
+    resp = await client.chat.completions.create(
+        model=settings.cheap_model,
+        messages=[
+            {"role": "system", "content": load_prompt("query", "v1_answer")},
+            {
+                "role": "user",
+                "content": f"Context:\n{context_text}\n\nQuestion: {question}",
+            },
+        ],
+    )
+    synthesis = (resp.choices[0].message.content or "").strip()
+
+    return {
+        "initial_answer": {
+            "question": question,
+            "synthesis": synthesis,
+            "supporting_nodes": _supporting_nodes(context, limit=5),
+        }
+    }
 
 
 async def classify_query_node(state: MainState) -> dict:
@@ -494,6 +545,7 @@ def build_graph():
     builder.add_node("postprocess", postprocess_main_node)
     builder.add_node("precompute_embeddings", precompute_embeddings_node)
     builder.add_node("semantic_links", semantic_link_node)
+    builder.add_node("synthesize_initial_answer", synthesize_initial_answer_node)
     builder.add_node("build_complete", build_complete_node)
     builder.add_node("classify_query", classify_query_node)
     builder.add_node("answer_query", answer_query_node)
@@ -511,7 +563,8 @@ def build_graph():
     )
     builder.add_edge("postprocess", "precompute_embeddings")
     builder.add_edge("precompute_embeddings", "semantic_links")
-    builder.add_edge("semantic_links", "build_complete")
+    builder.add_edge("semantic_links", "synthesize_initial_answer")
+    builder.add_edge("synthesize_initial_answer", "build_complete")
     builder.add_edge("build_complete", "classify_query")
     builder.add_conditional_edges(
         "classify_query",

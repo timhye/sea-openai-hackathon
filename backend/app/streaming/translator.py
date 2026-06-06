@@ -28,6 +28,7 @@ _STAGE_BY_NODE = {
     "advance_layer": "advancing",
     "postprocess": "postprocessing",
     "precompute_embeddings": "embedding",
+    "synthesize_initial_answer": "answering",
     # query phase
     "classify_query": "retrieving",
     "expand_query": "expanding",
