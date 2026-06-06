@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.agents.execution_planner import ExecutionPlanner, PlannerOutput
+from app.task_graph import compiled_task_graph
 from app.task_schemas import (
     ApprovalRequest,
     ExecutionArtifact,
@@ -19,6 +20,10 @@ from app.task_schemas import (
 from app.tools.dispatcher import ToolDispatcher
 from app.tools.mock_tools import register_mock_tools
 from app.tools.registry import ToolRegistry
+
+
+def task_config(run_id: str) -> dict:
+    return {"configurable": {"thread_id": f"task:{run_id}"}}
 
 
 @dataclass
@@ -52,6 +57,39 @@ class TaskRunRecord:
             errors=self.errors,
         )
 
+    @classmethod
+    def from_snapshot(cls, values: dict[str, Any]) -> "TaskRunRecord":
+        snapshot = TaskRunSnapshot.model_validate(values)
+        planner_output = PlannerOutput(
+            intent=snapshot.intent,
+            selected_tools=snapshot.selected_tools,
+            plan=snapshot.plan or ExecutionPlan(steps=[], rationale="Recovered task run."),
+            missing_capabilities=snapshot.missing_capabilities,
+        )
+        approved_step_ids = {
+            approval.step_id
+            for approval in snapshot.approvals
+            if approval.status == "approved"
+        }
+        rejected_step_ids = {
+            approval.step_id
+            for approval in snapshot.approvals
+            if approval.status == "rejected"
+        }
+        return cls(
+            run_id=snapshot.run_id,
+            task=snapshot.task,
+            planner_output=planner_output,
+            status=snapshot.status,
+            plan=snapshot.plan,
+            approvals=snapshot.approvals,
+            artifacts=snapshot.artifacts,
+            result=snapshot.result,
+            errors=snapshot.errors,
+            approved_step_ids=approved_step_ids,
+            rejected_step_ids=rejected_step_ids,
+        )
+
 
 class TaskEventHub:
     def __init__(self) -> None:
@@ -80,10 +118,12 @@ class TaskRunStore:
         self,
         registry: ToolRegistry | None = None,
         dispatcher: ToolDispatcher | None = None,
+        graph=compiled_task_graph,
     ) -> None:
         self.registry = registry or register_mock_tools(ToolRegistry())
         self.planner = ExecutionPlanner(self.registry)
         self.dispatcher = dispatcher or ToolDispatcher(self.registry)
+        self.graph = graph
         self.hub = TaskEventHub()
         self._runs: dict[str, TaskRunRecord] = {}
 
@@ -115,13 +155,25 @@ class TaskRunStore:
                 "status": record.status.value,
                 "errors": record.errors,
             })
+            await self._persist(record)
             return record
 
         await self._dispatch(record)
+        await self._persist(record)
         return record
 
     def get(self, run_id: str) -> TaskRunRecord | None:
-        return self._runs.get(run_id)
+        record = self._runs.get(run_id)
+        if record is not None:
+            return record
+
+        snapshot = self.graph.get_state(task_config(run_id))
+        if not snapshot.values:
+            return None
+
+        recovered = TaskRunRecord.from_snapshot(snapshot.values)
+        self._runs[run_id] = recovered
+        return recovered
 
     async def resolve_approval(
         self,
@@ -129,7 +181,9 @@ class TaskRunStore:
         approval_id: str,
         decision: str,
     ) -> TaskRunRecord:
-        record = self._runs[run_id]
+        record = self.get(run_id)
+        if record is None:
+            raise KeyError(run_id)
         approval = next(
             (approval for approval in record.approvals if approval.id == approval_id),
             None,
@@ -154,14 +208,18 @@ class TaskRunStore:
                 "status": record.status.value,
                 "errors": record.errors,
             })
+            await self._persist(record)
             return record
 
         record.approved_step_ids.add(approval.step_id)
         await self._dispatch(record)
+        await self._persist(record)
         return record
 
     async def stream(self, run_id: str):
-        record = self._runs[run_id]
+        record = self.get(run_id)
+        if record is None:
+            raise KeyError(run_id)
         queue = self.hub.subscribe(run_id)
         try:
             yield {
@@ -231,6 +289,13 @@ class TaskRunStore:
                 "status": record.status.value,
                 "result": record.result.model_dump(mode="json") if record.result else None,
             })
+
+    async def _persist(self, record: TaskRunRecord) -> None:
+        await asyncio.to_thread(
+            self.graph.invoke,
+            record.snapshot().model_dump(mode="json"),
+            task_config(record.run_id),
+        )
 
     def _emit(self, record: TaskRunRecord, event_type: str, data: dict[str, Any]) -> None:
         record.seq += 1
