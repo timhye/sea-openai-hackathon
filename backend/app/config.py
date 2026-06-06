@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     semantic_link_min_similarity: float = 0.72
     checkpoint_backend: str = "memory"
     checkpoint_path: str = "graphify-out/langgraph-checkpoints.sqlite"
+    enable_legacy_concept_graph: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -62,12 +62,14 @@ def capabilities_for_task(task: str) -> list[str]:
         capabilities.append("file.read")
     if any(word in text for word in ["search", "research", "web", "latest"]):
         capabilities.append("web.search")
-    if any(word in text for word in ["report", "summary", "summarize", "write"]):
+    if any(word in text for word in ["report", "summary", "summarize", "write", "brief", "draft", "create"]):
         capabilities.append("report.write")
     if any(word in text for word in ["send", "email", "message", "notify"]):
         capabilities.append("message.send")
     if any(word in text for word in ["calendar", "meeting", "schedule"]):
         capabilities.append("calendar.write")
+    if any(word in text for word in ["flight", "travel", "book"]):
+        capabilities.append("travel.book")
     if not capabilities:
         capabilities.append("report.write")
     return _dedupe(capabilities)
@@ -168,7 +170,7 @@ def input_for_tool(tool_id: str, task: str) -> dict:
 
 
 def file_path_for_task(task: str) -> str:
-    match = re.search(r"([A-Za-z0-9_./-]+\.(?:md|txt|yaml|yml|json|py|ts|tsx))", task)
+    match = re.search(r"([A-Za-z0-9_./-]+\.(?:env|md|txt|yaml|yml|json|py|ts|tsx))", task)
     return match.group(1) if match else "README.md"
 
 

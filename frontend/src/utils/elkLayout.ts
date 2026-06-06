@@ -11,6 +11,7 @@ const TREE_MARGIN_Y = 52;
 const LAYER_Y_GAP = 205;
 const SIBLING_X_GAP = 86;
 const DETACHED_X_GAP = 320;
+const EDGE_STAGGER_STEP = 18;
 const elk = new ELK();
 
 export type ConceptNodeData = ConceptNode & Record<string, unknown>;
@@ -251,17 +252,34 @@ function placeDescendantNodes(params: Parameters<typeof assignSubtreePositions>[
 }
 
 function createFlowEdges(graph: ConceptGraph): Edge[] {
-  return graph.edges.map((edge) => ({
-    id: edge.id,
-    source: edge.source,
-    target: edge.target,
+  const siblingGroups = createSiblingEdgeGroups(graph.edges);
+  const seenFlowEdgeIds = new Map<string, number>();
+
+  return graph.edges.map((edge, index) => {
+    const group = siblingGroups.get(edge.source) ?? [edge.id];
+    const siblingIndex = Math.max(0, group.indexOf(edge.id));
+    const center = (group.length - 1) / 2;
+    const staggerOffset = Math.round((siblingIndex - center) * EDGE_STAGGER_STEP);
+    const flowEdgeId = uniqueFlowEdgeId(edge.id, seenFlowEdgeIds, index);
+
+    return {
+      id: flowEdgeId,
+      source: edge.source,
+      target: edge.target,
     sourceHandle: "source-bottom",
     targetHandle: "target-top",
     type: "smoothstep",
+    pathOptions: {
+      borderRadius: 22,
+      offset: staggerOffset,
+    },
+    interactionWidth: 18,
     data: {
       relation: edge.relation,
     },
-    label: edge.label,
+    label: shouldRenderFlowEdgeLabel(edge, group.length, siblingIndex)
+      ? edge.label
+      : undefined,
     animated: false,
     markerEnd: {
       type: MarkerType.ArrowClosed,
@@ -285,7 +303,37 @@ function createFlowEdges(graph: ConceptGraph): Edge[] {
       stroke: "rgba(226, 232, 240, 0.9)",
       strokeWidth: 1,
     },
-  }));
+    };
+  });
+}
+
+function createSiblingEdgeGroups(edges: ConceptGraph["edges"]) {
+  return edges.reduce((groups, edge) => {
+    const siblings = groups.get(edge.source) ?? [];
+    siblings.push(edge.id);
+    groups.set(edge.source, siblings);
+    return groups;
+  }, new Map<string, string[]>());
+}
+
+function uniqueFlowEdgeId(
+  edgeId: string,
+  seenFlowEdgeIds: Map<string, number>,
+  index: number,
+) {
+  const count = seenFlowEdgeIds.get(edgeId) ?? 0;
+  seenFlowEdgeIds.set(edgeId, count + 1);
+  return count === 0 ? edgeId : `${edgeId}__flow_${index}`;
+}
+
+function shouldRenderFlowEdgeLabel(
+  edge: ConceptGraph["edges"][number],
+  siblingCount: number,
+  siblingIndex: number,
+) {
+  if (edge.relation !== "part_of") return true;
+  if (siblingCount <= 3) return true;
+  return siblingIndex === 0;
 }
 
 function getNodeWidth(node: ConceptNode) {

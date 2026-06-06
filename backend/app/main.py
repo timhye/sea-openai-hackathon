@@ -90,6 +90,14 @@ def _config(run_id: str) -> dict:
     return {"configurable": {"thread_id": run_id}}
 
 
+def _require_legacy_concept_graph_enabled() -> None:
+    if not settings.enable_legacy_concept_graph:
+        raise HTTPException(
+            status_code=404,
+            detail="Legacy concept graph runtime is disabled.",
+        )
+
+
 def _resolve_max_depth(requested: int | None) -> int:
     """settings.max_depth (config/config.yaml) is the default and the ceiling.
     A request may ask for a shallower build; anything deeper is clamped to the cap."""
@@ -135,6 +143,7 @@ async def _snapshot_event(run_id: str, rs, seq: int, phase: str = "build") -> di
 
 @app.post("/run")
 async def run(body: RunRequest):
+    _require_legacy_concept_graph_enabled()
     run_id = str(uuid4())
     _launch_build(
         run_id,
@@ -222,6 +231,7 @@ async def _sse_generator(run_id: str, rs):
 
 @app.get("/run/{run_id}/stream")
 async def stream_run(run_id: str):
+    _require_legacy_concept_graph_enabled()
     rs = registry.get(run_id)
     if rs is None:
         await _require_state(run_id)
@@ -234,6 +244,7 @@ _DEBUG_PAGE = Path(__file__).parent / "static" / "stream_debug.html"
 
 @app.get("/debug")
 async def debug_page():
+    _require_legacy_concept_graph_enabled()
     """Placeholder consumer for the live build stream (stands in for the real
     frontend, which is a later spec). Served same-origin so EventSource needs no
     extra CORS allowance; also a handy demo-day fallback visualizer."""
@@ -242,18 +253,21 @@ async def debug_page():
 
 @app.get("/status/{run_id}")
 async def status(run_id: str):
+    _require_legacy_concept_graph_enabled()
     state = await _require_state(run_id)
     return {"stage": state.values.get("stage", "unknown")}
 
 
 @app.get("/graph/{run_id}")
 async def get_graph(run_id: str):
+    _require_legacy_concept_graph_enabled()
     state = await _require_state(run_id)
     return _graph_payload(state.values)
 
 
 @app.post("/query")
 async def query(body: QueryRequest):
+    _require_legacy_concept_graph_enabled()
     await _require_state(body.run_id)  # 404 if the run_id has no checkpoint
     # The build's topic is gone after a process restart; recreate it so a query
     # expand can still stream (snapshot will start empty until the next build).

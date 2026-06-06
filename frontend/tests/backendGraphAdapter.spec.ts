@@ -91,3 +91,43 @@ test("adapter preserves optional edge source ids", () => {
     }),
   );
 });
+
+test("adapter makes duplicate backend node ids unique for React Flow", () => {
+  const graph = backendSnapshotToConceptGraph("run", "KV cache", {
+    nodes: [
+      {
+        id: "kv_cache",
+        label: "KV cache",
+        layer: "L0",
+        summary: "Root",
+        support_level: "strong",
+        parent_id: null,
+      },
+      {
+        id: "kv_cache_compression_techniques",
+        label: "Compression techniques",
+        layer: "L1",
+        summary: "First duplicate",
+        support_level: "strong",
+        parent_id: "kv_cache",
+      },
+      {
+        id: "kv_cache_compression_techniques",
+        label: "Compression techniques",
+        layer: "L1",
+        summary: "Second duplicate",
+        support_level: "moderate",
+        parent_id: "kv_cache",
+      },
+    ],
+    edges: [],
+    sources: [],
+  });
+
+  const nodeIds = graph.nodes.map((node) => node.id);
+  const edgeIds = graph.edges.map((edge) => edge.id);
+
+  expect(new Set(nodeIds).size).toBe(nodeIds.length);
+  expect(nodeIds).toContain("kv_cache_compression_techniques__2");
+  expect(new Set(edgeIds).size).toBe(edgeIds.length);
+});

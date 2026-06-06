@@ -74,3 +74,38 @@ test("ELK layout ignores semantic links when materialized hierarchy exists", asy
   expect(childA!.position.y).toBeGreaterThan(root!.position.y);
   expect(childB!.position.y).toBeGreaterThan(root!.position.y);
 });
+
+test("sibling hierarchy edges are staggered and repeated labels are reduced", async () => {
+  const siblingGraph: ConceptGraph = {
+    ...graphWithSemanticCycle,
+    id: "sibling-layout",
+    nodes: [
+      graphWithSemanticCycle.nodes[0],
+      ...Array.from({ length: 5 }, (_, index) => ({
+        id: `child-${index}`,
+        label: `Child ${index}`,
+        kind: "child" as const,
+        category: "Root",
+        summary: "Child summary",
+        support: "MEDIUM" as const,
+      })),
+    ],
+    edges: Array.from({ length: 5 }, (_, index) => ({
+      id: `root:part_of:child-${index}`,
+      source: "root",
+      target: `child-${index}`,
+      relation: "part_of" as const,
+      label: "contains",
+    })),
+  };
+
+  const layout = await createElkLayout(siblingGraph);
+  const offsets = layout.edges.map(
+    (edge) => (edge as { pathOptions?: { offset?: number } }).pathOptions?.offset,
+  );
+  const labels = layout.edges.map((edge) => edge.label).filter(Boolean);
+
+  expect(new Set(layout.edges.map((edge) => edge.id)).size).toBe(layout.edges.length);
+  expect(new Set(offsets).size).toBeGreaterThan(1);
+  expect(labels.length).toBeLessThan(layout.edges.length);
+});

@@ -1,3 +1,10 @@
+"""Legacy concept-map graph runtime.
+
+The task-agent pivot uses `/tasks` routes and `app.task_runtime` as the active
+runtime. This module remains available for compatibility and can be disabled at
+the route layer with `ENABLE_LEGACY_CONCEPT_GRAPH=false`.
+"""
+
 from __future__ import annotations
 
 import math
