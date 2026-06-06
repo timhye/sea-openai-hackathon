@@ -51,7 +51,9 @@ function makeId() {
 }
 
 function getNewMapTopic(topic: string) {
-  const match = topic.match(/^(?:new|build|create)\s+(?:concept\s+)?map\s*:?\s+(.+)$/i);
+  const match = topic.match(
+    /^(?:new|build|create|start)\s+(?:(?:concept\s+)?map|task|run|plan)\s*:?\s+(.+)$/i,
+  );
   return match?.[1]?.trim();
 }
 
@@ -85,8 +87,8 @@ function graphStatusForEvent(event: BackendStreamEvent) {
 function queryResultText(result: BackendQueryResult) {
   if (result.synthesis?.trim()) return result.synthesis.trim();
   if (result.rationale?.trim()) return result.rationale.trim();
-  if (result.action === "expand") return "I expanded the graph around the most relevant node.";
-  return "I updated the graph focus for this query.";
+  if (result.action === "expand") return "I expanded the run around the most relevant step.";
+  return "I updated the run focus for this request.";
 }
 
 function queryResultNodeIds(result: BackendQueryResult, graph: ConceptGraph): string[] {
@@ -120,7 +122,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       id: "welcome",
       role: "assistant",
       content:
-        "Type a technical topic and I'll build the full concept tree here.",
+        "Describe a task and I'll build the execution plan here.",
     },
   ],
   activeGraph: null,
@@ -159,8 +161,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       messages: [...state.messages, userMessage, workingMessage],
       lifecyclePhase: shouldCreateNewGraph ? "initial_thinking" : "query_thinking",
       graphStatus: shouldCreateNewGraph
-        ? "Thinking about topic..."
-        : "Understanding query...",
+        ? "Thinking about task..."
+        : "Understanding request...",
       ...(shouldCreateNewGraph
           ? {
               activeGraph: null,
@@ -196,7 +198,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           messages: updateAssistantMessage(state.messages, workingMessage.id, {
             isWorking: !isFinal,
             content: isFinal
-              ? `Full concept tree ready for ${graph.topic}. Ask a follow-up to focus, traverse, or branch from the graph.`
+              ? `Execution plan ready for ${graph.topic}. Ask a follow-up to focus, refine, or branch from the run.`
               : undefined,
             graphView: isFinal ? graphView : undefined,
             citedNodeIds: isFinal ? [graph.rootId] : undefined,
@@ -207,7 +209,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       try {
         set({
           lifecyclePhase: "initial_building",
-          graphStatus: "Starting graph build...",
+          graphStatus: "Starting run...",
         });
 
         const response = await fetch(`${API_BASE}/run`, {
@@ -232,7 +234,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             eventSource.close();
             set((state) => ({
               lifecyclePhase: "idle",
-              graphStatus: "Build failed",
+              graphStatus: "Run failed",
               messages: updateAssistantMessage(state.messages, workingMessage.id, {
                 content: event.data.message,
                 isWorking: false,
@@ -272,7 +274,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             lifecyclePhase: "idle",
             graphStatus: "Stream disconnected",
             messages: updateAssistantMessage(state.messages, workingMessage.id, {
-              content: "The live graph stream disconnected before the build completed.",
+              content: "The live run stream disconnected before completion.",
               isWorking: false,
             }),
           }));
@@ -280,9 +282,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       } catch (error) {
         set((state) => ({
           lifecyclePhase: "idle",
-          graphStatus: "Build failed",
+          graphStatus: "Run failed",
           messages: updateAssistantMessage(state.messages, workingMessage.id, {
-            content: error instanceof Error ? error.message : "Unable to start graph build.",
+            content: error instanceof Error ? error.message : "Unable to start the run.",
             isWorking: false,
           }),
         }));
@@ -298,7 +300,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     set({
       lifecyclePhase: "query_focusing",
-      graphStatus: "Querying graph...",
+      graphStatus: "Querying run...",
     });
 
     if (!runId) {
@@ -306,7 +308,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         lifecyclePhase: "initial_complete",
         graphStatus: "Query failed",
         messages: updateAssistantMessage(state.messages, workingMessage.id, {
-          content: "This graph does not have a backend run id, so I cannot query it.",
+          content: "This run does not have a backend run id, so I cannot query it.",
           isWorking: false,
         }),
       }));
@@ -384,7 +386,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         lifecyclePhase: "initial_complete",
         graphStatus: "Query failed",
         messages: updateAssistantMessage(state.messages, workingMessage.id, {
-          content: error instanceof Error ? error.message : "Unable to query the graph.",
+          content: error instanceof Error ? error.message : "Unable to query the run.",
           isWorking: false,
         }),
       }));
@@ -406,7 +408,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return {
         selectedNode,
         graphView,
-        graphStatus: `Ready - selected "${selectedNode.label}"`,
+        graphStatus: `Ready - selected step "${selectedNode.label}"`,
         isDrawerOpen: true,
       };
     });
@@ -508,7 +510,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const userMessage: ChatMessage = {
       id: makeId(),
       role: "user",
-      content: `Go deeper: ${node.label}`,
+      content: `Refine step: ${node.label}`,
     };
 
     const graphView = createNodeDetailGraphView(
@@ -521,7 +523,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const assistantMessage: ChatMessage = {
       id: makeId(),
       role: "assistant",
-      content: `Focused the current branch under ${node.label}.`,
+      content: `Focused the current step under ${node.label}.`,
       graphView,
       citedNodeIds: [node.id],
     };

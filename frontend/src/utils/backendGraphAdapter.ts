@@ -77,9 +77,9 @@ export function backendSnapshotToConceptGraph(
 
   return {
     id: runId,
-    title: `${root?.label ?? topic} Concept Map`,
+    title: `${root?.label ?? topic} Execution Plan`,
     topic: root?.label ?? topic,
-    description: "A live generated knowledge graph built from typed backend graph state.",
+    description: "A live generated run plan built from typed backend state.",
     layoutMode: "learning-path",
     rootId: root?.id ?? slugify(topic),
     nodes: snapshot.nodes.map((node) => toConceptNode(node, edges, sourceById, nodeById)),
@@ -166,7 +166,7 @@ function toConceptNode(
     id: node.id,
     label: node.label,
     kind: node.layer === "L0" ? "root" : "child",
-    category: node.layer === "L0" ? "Root concept" : parent?.label ?? node.layer,
+    category: node.layer === "L0" ? "Root step" : parent?.label ?? node.layer,
     summary: node.summary,
     relationToParent: parentEdge?.reason,
     support: toSupport(node.support_level),
@@ -215,5 +215,5 @@ function sourceType(source: BackendSource): ConceptSource["type"] {
 }
 
 function slugify(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "concept";
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "task";
 }

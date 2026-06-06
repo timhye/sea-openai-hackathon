@@ -104,7 +104,7 @@ export function ConceptGraphCard({ graph, graphView, status }: ConceptGraphCardP
       <div className="flex shrink-0 flex-col gap-4 border-b border-slate-200/80 px-6 py-5 md:flex-row md:items-start md:justify-between">
         <div>
           <div className="mb-2 text-xs font-extrabold uppercase tracking-[0.18em] text-indigo-600">
-            Persistent Graph
+            Run progress
           </div>
           <h2 className="text-xl font-semibold tracking-tight text-slate-950">
             {graph.title}
@@ -121,10 +121,10 @@ export function ConceptGraphCard({ graph, graphView, status }: ConceptGraphCardP
 
         <div className="flex shrink-0 gap-2">
           <span className="rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-600">
-            {graph.nodes.length} concepts
+            {graph.nodes.length} steps
           </span>
           <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600">
-            {graph.edges.length} links
+            {graph.edges.length} dependencies
           </span>
         </div>
       </div>
@@ -153,7 +153,7 @@ export function ConceptGraphCard({ graph, graphView, status }: ConceptGraphCardP
             className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 shadow-sm transition hover:border-indigo-200 hover:text-indigo-600"
           >
             <Maximize2 size={13} strokeWidth={2.5} />
-            Fit tree
+            Fit plan
           </button>
           <button
             type="button"
@@ -200,7 +200,7 @@ export function ConceptGraphCard({ graph, graphView, status }: ConceptGraphCardP
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm font-semibold text-slate-500">
-              Laying out concept map...
+              Laying out execution plan...
             </div>
           )}
         </ReactFlowProvider>
@@ -462,7 +462,7 @@ function getVisualRole(
 
 function getFocusLabel(graph: ConceptGraph, graphView?: GraphViewState | null) {
   if (!graphView || graphView.mode === "overview") {
-    return "Full concept tree";
+    return "Execution plan";
   }
 
   const targetNodeId =
