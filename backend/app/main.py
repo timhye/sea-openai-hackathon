@@ -12,10 +12,13 @@ from app.config import settings
 from app.graph import compiled_graph
 from app.streaming.bus import registry, format_sse
 from app.streaming.driver import drive_build, drive_query
+from app.task_runtime import TaskRunStore
+from app.task_schemas import ToolSelection
 
 _logger = logging.getLogger(__name__)
 
 app = FastAPI(title="MA-KDS")
+task_store = TaskRunStore()
 
 # Browser frontends run on a different origin than the API, so they need
 # explicit CORS permission to call /run, /status, /graph, /query, and SSE.
@@ -72,6 +75,15 @@ class RunRequest(BaseModel):
 class QueryRequest(BaseModel):
     run_id: str
     question: str
+
+
+class TaskRequest(BaseModel):
+    task: str
+    selected_tools: list[ToolSelection] | None = None
+
+
+class ApprovalDecisionRequest(BaseModel):
+    decision: str
 
 
 def _config(run_id: str) -> dict:
@@ -144,6 +156,50 @@ async def run(body: RunRequest):
         _config(run_id),
     )
     return {"run_id": run_id}
+
+
+@app.post("/tasks")
+async def create_task(body: TaskRequest):
+    record = await task_store.create_task(body.task, body.selected_tools)
+    return record.snapshot().model_dump(mode="json")
+
+
+@app.get("/tasks/{run_id}")
+async def get_task(run_id: str):
+    record = task_store.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+    return record.snapshot().model_dump(mode="json")
+
+
+@app.get("/tasks/{run_id}/stream")
+async def stream_task(run_id: str):
+    record = task_store.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+
+    async def generator():
+        async for event in task_store.stream(run_id):
+            yield format_sse(event)
+
+    return StreamingResponse(generator(), media_type="text/event-stream")
+
+
+@app.post("/tasks/{run_id}/approvals/{approval_id}")
+async def resolve_task_approval(
+    run_id: str,
+    approval_id: str,
+    body: ApprovalDecisionRequest,
+):
+    if task_store.get(run_id) is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+    try:
+        record = await task_store.resolve_approval(run_id, approval_id, body.decision)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Unknown approval_id: {approval_id}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return record.snapshot().model_dump(mode="json")
 
 
 async def _sse_generator(run_id: str, rs):

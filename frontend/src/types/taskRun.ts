@@ -1,0 +1,146 @@
+export type TaskStatus =
+  | "received"
+  | "planning"
+  | "awaiting_approval"
+  | "executing"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export type StepStatus =
+  | "pending"
+  | "running"
+  | "blocked"
+  | "awaiting_approval"
+  | "completed"
+  | "failed"
+  | "skipped";
+
+export type ToolRiskLevel = "low" | "medium" | "high";
+
+export interface ToolSelection {
+  tool_id: string;
+  reason: string;
+  required_capabilities: string[];
+}
+
+export interface TaskIntent {
+  task: string;
+  summary: string;
+  required_capabilities: string[];
+}
+
+export interface ExecutionStep {
+  id: string;
+  title: string;
+  description: string;
+  tool_id?: string | null;
+  input: Record<string, unknown>;
+  depends_on: string[];
+  status: StepStatus;
+  risk_level: ToolRiskLevel;
+  requires_approval: boolean;
+}
+
+export interface ExecutionPlan {
+  steps: ExecutionStep[];
+  rationale: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  step_id: string;
+  tool_id?: string | null;
+  reason: string;
+  risk_level: ToolRiskLevel;
+  status: string;
+}
+
+export interface ExecutionArtifact {
+  id: string;
+  type: string;
+  title: string;
+  data: Record<string, unknown> | string;
+  step_id?: string | null;
+}
+
+export interface TaskResult {
+  summary: string;
+  artifacts: ExecutionArtifact[];
+  next_actions: string[];
+}
+
+export interface TaskRunSnapshot {
+  run_id: string;
+  task: string;
+  status: TaskStatus;
+  intent: TaskIntent | null;
+  selected_tools: ToolSelection[];
+  plan: ExecutionPlan;
+  approvals: ApprovalRequest[];
+  artifacts: ExecutionArtifact[];
+  result: TaskResult | null;
+  missing_capabilities: string[];
+  errors: Array<{ step_id?: string; message: string }>;
+  follow_up_of?: string | null;
+}
+
+export type TaskRunEvent =
+  | {
+      type: "snapshot";
+      seq: number;
+      run_id: string;
+      data: TaskRunSnapshot;
+    }
+  | {
+      type: "step_updated";
+      seq: number;
+      run_id: string;
+      data: { step_id: string; status?: StepStatus };
+    }
+  | {
+      type: "step_failed";
+      seq: number;
+      run_id: string;
+      data: { step_id: string; message: string };
+    }
+  | {
+      type: "approval_required";
+      seq: number;
+      run_id: string;
+      data: ApprovalRequest;
+    }
+  | {
+      type: "approval_resolved";
+      seq: number;
+      run_id: string;
+      data: ApprovalRequest;
+    }
+  | {
+      type: "artifact_created";
+      seq: number;
+      run_id: string;
+      data: ExecutionArtifact;
+    }
+  | {
+      type: "task_status";
+      seq: number;
+      run_id: string;
+      data: { status: TaskStatus };
+    }
+  | {
+      type: "task_completed";
+      seq: number;
+      run_id: string;
+      data: { status: "completed"; result: TaskResult | null };
+    }
+  | {
+      type: "task_failed";
+      seq: number;
+      run_id: string;
+      data: { status: "failed"; errors: Array<{ step_id?: string; message: string }> };
+    };
+
+export type TaskRunState = TaskRunSnapshot & {
+  lastSeq: number;
+};

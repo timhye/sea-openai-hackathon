@@ -59,7 +59,7 @@ const EXPLANATION_TEMPLATES = [
   {
     label: "Why it matters",
     category: "Impact",
-    summaryPrefix: "Explains the practical reason this concept matters for",
+    summaryPrefix: "Explains the practical reason this step matters for",
     relation: "motivates" as const,
   },
   {
