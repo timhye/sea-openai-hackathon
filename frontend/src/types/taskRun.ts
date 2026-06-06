@@ -18,6 +18,16 @@ export type StepStatus =
 
 export type ToolRiskLevel = "low" | "medium" | "high";
 
+export type ArtifactType =
+  | "text"
+  | "markdown"
+  | "json"
+  | "table"
+  | "file"
+  | "link"
+  | "chart"
+  | "tool_log";
+
 export interface ToolSelection {
   tool_id: string;
   reason: string;
@@ -58,15 +68,16 @@ export interface ApprovalRequest {
 
 export interface ExecutionArtifact {
   id: string;
-  type: string;
+  type: ArtifactType;
   title: string;
-  data: Record<string, unknown> | string;
-  step_id?: string | null;
+  data: Record<string, unknown> | unknown[] | string | number | boolean | null;
+  step_id: string;
 }
 
 export interface TaskResult {
   summary: string;
   artifacts: ExecutionArtifact[];
+  key_artifact_ids: string[];
   next_actions: string[];
 }
 

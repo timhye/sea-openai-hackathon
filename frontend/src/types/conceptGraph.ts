@@ -1,3 +1,5 @@
+import { ExecutionArtifact } from "@/types/taskRun";
+
 export type SupportLevel = "STRONG" | "MEDIUM" | "WEAK";
 
 export type ConceptNodeKind = "root" | "child";
@@ -129,5 +131,6 @@ export type ChatMessage =
       graphView?: GraphViewState;
       citedNodeIds?: string[];
       citationIds?: string[];
+      artifacts?: ExecutionArtifact[];
       isWorking?: boolean;
     };

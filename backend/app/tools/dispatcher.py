@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.artifacts import artifacts_from_tool_output
 from app.task_schemas import (
     ApprovalRequest,
     ExecutionArtifact,
@@ -114,7 +115,13 @@ class ToolDispatcher:
             completed = step.model_copy(update={"status": StepStatus.completed})
             steps[index] = completed
             completed_step_ids.add(step.id)
-            artifacts.append(artifact_from_tool_output(completed, output))
+            artifacts.extend(
+                artifacts_from_tool_output(
+                    step_id=completed.id,
+                    tool_id=completed.tool_id or "tool",
+                    output=output,
+                )
+            )
 
         if approvals:
             status = TaskStatus.awaiting_approval
@@ -151,26 +158,6 @@ def approval_for_step(step: ExecutionStep) -> ApprovalRequest:
         tool_id=step.tool_id,
         reason="This step uses a tool marked as requiring approval.",
         risk_level=step.risk_level,
-    )
-
-
-def artifact_from_tool_output(step: ExecutionStep, output: dict[str, Any]) -> ExecutionArtifact:
-    raw_artifact = output.get("artifact") if isinstance(output, dict) else None
-    if isinstance(raw_artifact, dict):
-        return ExecutionArtifact(
-            id=f"artifact_{step.id}",
-            type=str(raw_artifact.get("type", "tool_output")),
-            title=str(raw_artifact.get("title", step.title)),
-            data=raw_artifact.get("data", output),
-            step_id=step.id,
-        )
-
-    return ExecutionArtifact(
-        id=f"artifact_{step.id}",
-        type="tool_output",
-        title=step.title,
-        data=output,
-        step_id=step.id,
     )
 
 

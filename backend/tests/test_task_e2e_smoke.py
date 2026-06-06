@@ -35,7 +35,7 @@ def test_smoke_multi_tool_research_brief_task():
         "report_writer_mock",
     ]
     artifact_types = {artifact["type"] for artifact in data["artifacts"]}
-    assert {"tool_output", "report"} <= artifact_types
+    assert {"tool_log", "markdown"} <= artifact_types
 
 
 def test_smoke_approval_required_reject_and_approve_paths():
