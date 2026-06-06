@@ -1,0 +1,67 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+.react-flow {
+  background:
+    radial-gradient(circle at top left, rgba(99, 102, 241, 0.13), transparent 32%),
+    radial-gradient(circle at bottom right, rgba(20, 184, 166, 0.11), transparent 36%),
+    linear-gradient(180deg, #f8fafc, #f1f5f9);
+}
+
+.graph-canvas-shell {
+  overscroll-behavior: contain;
+}
+
+.react-flow__pane {
+  cursor: default !important;
+}
+
+.react-flow__node {
+  cursor: pointer;
+}
+
+.react-flow__edge-path {
+  filter: drop-shadow(0 6px 8px rgba(79, 70, 229, 0.08));
+}
+
+.react-flow__edge-textbg {
+  rx: 8;
+  ry: 8;
+}
+
+.react-flow__edge-text {
+  letter-spacing: 0.02em;
+}
+
+.react-flow__handle {
+  opacity: 0;
+}
+
+.react-flow__attribution {
+  display: none;
+}

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#
+# Post-commit hook: refresh the local Sourcegraph bare mirror so the commit you
+# just made becomes searchable/indexable. Runs in the BACKGROUND and never
+# blocks or fails the commit (post-commit exit codes don't affect the commit
+# anyway, but we stay quiet and safe regardless).
+#
+# Installed via tools/sourcegraph/install-hooks.sh. Sourcegraph only ever sees
+# COMMITTED refs, so this is the earliest correct moment to refresh the mirror.
+#
+set -uo pipefail
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+MIRROR_SCRIPT="$ROOT/tools/sourcegraph/mirror-current-repo.sh"
+
+# Colleague hasn't set up the Sourcegraph tooling — do nothing, silently.
+[[ -x "$MIRROR_SCRIPT" ]] || exit 0
+
+LOG_DIR="$ROOT/.sourcegraph"
+LOG="$LOG_DIR/post-commit-mirror.log"
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+
+# Detach fully so git returns immediately; all output goes to the log file.
+( "$MIRROR_SCRIPT" >"$LOG" 2>&1 & ) >/dev/null 2>&1 || true
+
+echo "↻ Sourcegraph mirror refreshing in background (log: .sourcegraph/post-commit-mirror.log)"
+echo "  Reminder: docs may now be stale — run the doc-sync workflow before opening/merging the PR."
+exit 0
