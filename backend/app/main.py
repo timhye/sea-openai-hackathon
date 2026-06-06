@@ -79,6 +79,8 @@ def thread(run_id: str) -> dict:
 def query(body: QueryRequest) -> dict:
     try:
         return runtime.answer_query(body.run_id, body.question)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RunNotFoundError as exc:
         raise HTTPException(status_code=404, detail=f"Unknown run_id: {body.run_id}") from exc
 

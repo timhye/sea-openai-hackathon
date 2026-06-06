@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 from pydantic_settings import (
@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     max_children_l3: int = Field(default=3, ge=1, le=8)
     query_top_k: int = Field(default=5, ge=1, le=20)
     query_history_turns: int = Field(default=3, ge=1, le=10)
+    agent_mode: Literal["deterministic", "openai"] = "deterministic"
 
     model_config = SettingsConfigDict(
         env_file=".env",

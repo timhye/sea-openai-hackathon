@@ -1,0 +1,6 @@
+Support levels:
+- strong: directly supported by one or more credible sources.
+- moderate: supported by sources but requiring mild synthesis.
+- weak: plausible but indirectly supported.
+
+Prefer fewer, better-supported claims over a larger graph with weak support.

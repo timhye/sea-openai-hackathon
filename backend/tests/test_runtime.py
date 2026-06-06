@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.config import load_settings
+from app.pipeline_graph import map_results_node
 from app.runtime import InMemoryRuntime, RunNotFoundError
 
 
@@ -25,6 +26,45 @@ def test_create_run_caps_depth_at_settings() -> None:
     record = runtime.create_run("FlashAttention", "know_name", max_depth=99)
 
     assert record.state["max_depth"] == 2
+
+
+def test_create_run_can_use_injected_openai_agent_pipeline() -> None:
+    calls = []
+
+    async def fake_pipeline(state, *, runtime_settings):
+        calls.append((state, runtime_settings.agent_mode))
+        return map_results_node(
+            {
+                **state,
+                "expansion": {
+                    "child_nodes": [
+                        {
+                            "id": f"{state['parent_id']}_live",
+                            "label": f"{state['parent_label']} Live",
+                            "summary": "Live pipeline child.",
+                            "sources": [],
+                            "support_level": "moderate",
+                            "layer": state["layer"],
+                        }
+                    ],
+                    "edges": [],
+                    "continue_signal": "LEAF",
+                    "branch_priority": "low",
+                    "rationale": "Fake live pipeline.",
+                },
+            }
+        )
+
+    runtime = InMemoryRuntime(
+        load_settings(agent_mode="openai", openai_api_key="test"),
+        agent_pipeline=fake_pipeline,
+    )
+
+    record = runtime.create_run("FlashAttention", "know_name")
+
+    assert len(calls) == 5
+    assert calls[0][1] == "openai"
+    assert any(node["id"].endswith("_live") for node in record.state["nodes"])
 
 
 def test_answer_query_returns_supporting_nodes() -> None:

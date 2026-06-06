@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
+from app.agents.pipeline import run_agent_pipeline
 from app.config import Settings
 from app.graph_builder import ANCHORS, build_initial_state, slugify_label
 from app.pipeline_graph import map_results_node
@@ -27,8 +29,9 @@ class RunRecord:
 class InMemoryRuntime:
     """Small offline runtime used before the live agent graph is wired."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, agent_pipeline: Any | None = None) -> None:
         self._settings = settings
+        self._agent_pipeline = agent_pipeline or run_agent_pipeline
         self._runs: dict[str, RunRecord] = {}
 
     def create_run(
@@ -53,22 +56,7 @@ class InMemoryRuntime:
         stream.publish([{"type": "stage", "data": {"stage": "building"}}])
 
         for parent in list(state["bfs_candidates"]):
-            expansion = _deterministic_expansion(state["concept"], parent)
-            mapped = map_results_node(
-                {
-                    "concept": state["concept"],
-                    "parent_id": parent["id"],
-                    "parent_label": parent["label"],
-                    "parent_summary": parent.get("summary", ""),
-                    "parent_edge_type": parent.get("edge_type", "explains"),
-                    "layer": "L2",
-                    "findings": [],
-                    "expansion": expansion,
-                    "result_nodes": [],
-                    "result_edges": [],
-                    "result_sources": [],
-                }
-            )
+            mapped = self._run_parent_pipeline(state, parent, "L2")
             state["nodes"].extend(mapped["result_nodes"])
             state["edges"].extend(mapped["result_edges"])
             state["sources"].extend(mapped["result_sources"])
@@ -223,6 +211,24 @@ class InMemoryRuntime:
             return self._settings.max_depth
         return max(1, min(requested, self._settings.max_depth))
 
+    def _run_parent_pipeline(
+        self,
+        state: dict[str, Any],
+        parent: dict[str, Any],
+        layer: str,
+    ) -> dict[str, list[dict[str, Any]]]:
+        pipeline_input = _pipeline_input(state, parent, layer)
+        if self._settings.agent_mode == "openai":
+            return asyncio.run(
+                self._agent_pipeline(
+                    pipeline_input,
+                    runtime_settings=self._settings,
+                )
+            )
+
+        expansion = _deterministic_expansion(state["concept"], parent)
+        return map_results_node({**pipeline_input, "expansion": expansion})
+
     def _finish_query_turn(
         self,
         record: RunRecord,
@@ -273,6 +279,26 @@ def _deterministic_expansion(
         "continue_signal": "LEAF",
         "branch_priority": "medium",
         "rationale": "Deterministic offline seed expansion.",
+    }
+
+
+def _pipeline_input(
+    state: dict[str, Any],
+    parent: dict[str, Any],
+    layer: str,
+) -> dict[str, Any]:
+    return {
+        "concept": state["concept"],
+        "parent_id": parent["id"],
+        "parent_label": parent["label"],
+        "parent_summary": parent.get("summary", ""),
+        "parent_edge_type": parent.get("edge_type", "explains"),
+        "layer": layer,
+        "findings": [],
+        "expansion": None,
+        "result_nodes": [],
+        "result_edges": [],
+        "result_sources": [],
     }
 
 
