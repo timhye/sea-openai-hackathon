@@ -59,6 +59,7 @@ def test_map_results_tags_layer_and_parent():
     result = map_results_node(state)
     assert result["result_nodes"][0]["layer"] == "L2"
     assert result["result_nodes"][0]["parent_id"] == "mechanism"
+    assert result["result_nodes"][0]["verbose_detail"] == "SRAM."
     assert result["result_nodes"][0]["branch_priority"] == "high"
     assert len(result["result_sources"]) == 1
     hierarchy_edges = [e for e in result["result_edges"] if e["type"] == "part_of"]
