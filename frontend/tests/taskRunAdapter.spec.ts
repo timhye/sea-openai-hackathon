@@ -12,6 +12,23 @@ const baseSnapshot: TaskRunSnapshot = {
   run_id: "run_multi_tool",
   task: "Inspect the repo and write a report.",
   status: "executing",
+  intent: {
+    task: "Inspect the repo and write a report.",
+    summary: "Inspect the repo and write a report.",
+    required_capabilities: ["repo.read", "report.write"],
+  },
+  selected_tools: [
+    {
+      tool_id: "repo_analyzer_mock",
+      reason: "Provides repo.read for this task.",
+      required_capabilities: ["repo.read"],
+    },
+    {
+      tool_id: "report_writer_mock",
+      reason: "Provides report.write for this task.",
+      required_capabilities: ["report.write"],
+    },
+  ],
   plan: {
     rationale: "Analyze before writing.",
     steps: [
@@ -115,6 +132,41 @@ test("approval event records pending approval and blocks the step", () => {
     }),
   );
   expect(getRunnableSteps(state)).toEqual([]);
+});
+
+test("approval resolution updates approval state and rejected step status", () => {
+  const state = applyTaskRunEvents([
+    snapshotEvent,
+    {
+      type: "approval_required",
+      seq: 1,
+      run_id: "run_multi_tool",
+      data: {
+        id: "approval_send_update",
+        step_id: "write_report",
+        tool_id: "message_sender_mock",
+        reason: "Outbound messages require user approval.",
+        risk_level: "high",
+        status: "pending",
+      },
+    },
+    {
+      type: "approval_resolved",
+      seq: 2,
+      run_id: "run_multi_tool",
+      data: {
+        id: "approval_send_update",
+        step_id: "write_report",
+        tool_id: "message_sender_mock",
+        reason: "Outbound messages require user approval.",
+        risk_level: "high",
+        status: "rejected",
+      },
+    },
+  ]);
+
+  expect(state.approvals[0].status).toBe("rejected");
+  expect(state.plan.steps[1].status).toBe("skipped");
 });
 
 test("artifact events upsert deterministic artifacts", () => {

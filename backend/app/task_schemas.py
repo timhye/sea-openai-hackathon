@@ -48,6 +48,12 @@ class ToolSelection(BaseModel):
     required_capabilities: list[str]
 
 
+class TaskIntent(BaseModel):
+    task: str
+    summary: str
+    required_capabilities: list[str] = Field(default_factory=list)
+
+
 class ExecutionStep(BaseModel):
     id: str
     title: str
@@ -84,5 +90,20 @@ class ExecutionArtifact(BaseModel):
 
 class TaskResult(BaseModel):
     summary: str
-    artifacts: list[ExecutionArtifact]
-    next_actions: list[str]
+    artifacts: list[ExecutionArtifact] = Field(default_factory=list)
+    next_actions: list[str] = Field(default_factory=list)
+
+
+class TaskRunSnapshot(BaseModel):
+    run_id: str
+    task: str
+    status: TaskStatus
+    intent: TaskIntent | None = None
+    selected_tools: list[ToolSelection] = Field(default_factory=list)
+    plan: ExecutionPlan | None = None
+    approvals: list[ApprovalRequest] = Field(default_factory=list)
+    artifacts: list[ExecutionArtifact] = Field(default_factory=list)
+    result: TaskResult | None = None
+    missing_capabilities: list[str] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
+    follow_up_of: str | None = None
