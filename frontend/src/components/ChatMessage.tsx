@@ -1,12 +1,8 @@
 "use client";
 
 import { Sparkles } from "lucide-react";
-import {
-  ChatMessage as ChatMessageType,
-  ConceptNode,
-} from "@/types/conceptGraph";
+import { ChatMessage as ChatMessageType } from "@/types/conceptGraph";
 import { WorkingIndicator } from "@/components/WorkingIndicator";
-import { useChatStore } from "@/store/useChatStore";
 
 interface ChatMessageProps {
   message: ChatMessageType;
@@ -14,9 +10,6 @@ interface ChatMessageProps {
 
 export function ChatMessage({ message }: ChatMessageProps) {
   const isUser = message.role === "user";
-  const activeGraph = useChatStore((state) => state.activeGraph);
-  const restoreGraphView = useChatStore((state) => state.restoreGraphView);
-  const focusNode = useChatStore((state) => state.focusNode);
 
   if (isUser) {
     return (
@@ -27,12 +20,6 @@ export function ChatMessage({ message }: ChatMessageProps) {
       </div>
     );
   }
-
-  const citedNodes =
-    message.citedNodeIds
-      ?.map((nodeId) => activeGraph?.nodes.find((node) => node.id === nodeId))
-      .filter((node): node is ConceptNode => Boolean(node)) ?? [];
-  const canRestoreGraphView = Boolean(message.graphView || message.citedNodeIds?.length);
 
   return (
     <div className="flex justify-start">
@@ -47,42 +34,9 @@ export function ChatMessage({ message }: ChatMessageProps) {
         {message.isWorking ? (
           <WorkingIndicator />
         ) : (
-          <>
-            {canRestoreGraphView ? (
-              <button
-                type="button"
-                onClick={() =>
-                  restoreGraphView(message.graphView, message.citedNodeIds ?? [])
-                }
-                className="w-full rounded-3xl border border-slate-200 bg-white px-5 py-4 text-left text-sm leading-6 text-slate-700 shadow-sm transition hover:border-indigo-200 hover:shadow-md"
-              >
-                {message.content}
-              </button>
-            ) : (
-              <div className="rounded-3xl border border-slate-200 bg-white px-5 py-4 text-sm leading-6 text-slate-700 shadow-sm">
-                {message.content}
-              </div>
-            )}
-
-            {citedNodes.length > 0 ? (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400">
-                  Based on
-                </span>
-                {citedNodes.map((node) => (
-                  <button
-                    key={node.id}
-                    type="button"
-                    aria-label={`Focus node: ${node.label}`}
-                    onClick={() => focusNode(node.id)}
-                    className="rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 transition hover:border-indigo-300 hover:bg-white"
-                  >
-                    {node.label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </>
+          <div className="rounded-3xl border border-slate-200 bg-white px-5 py-4 text-sm leading-6 text-slate-700 shadow-sm">
+            {message.content}
+          </div>
         )}
       </div>
     </div>

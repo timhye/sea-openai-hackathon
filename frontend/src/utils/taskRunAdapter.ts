@@ -12,6 +12,8 @@ export function emptyTaskRunState(runId = ""): TaskRunState {
     run_id: runId,
     task: "",
     status: "received",
+    intent: null,
+    selected_tools: [],
     plan: { steps: [], rationale: "" },
     approvals: [],
     artifacts: [],
@@ -77,6 +79,21 @@ export function applyTaskRunEvent(
               status: "awaiting_approval",
               requires_approval: true,
               risk_level: event.data.risk_level,
+            }),
+          },
+        },
+        event.seq,
+      );
+
+    case "approval_resolved":
+      return withSeq(
+        {
+          ...state,
+          approvals: upsertApproval(state.approvals, event.data),
+          plan: {
+            ...state.plan,
+            steps: updateStep(state.plan.steps, event.data.step_id, {
+              status: event.data.status === "rejected" ? "skipped" : "pending",
             }),
           },
         },

@@ -18,6 +18,18 @@ export type StepStatus =
 
 export type ToolRiskLevel = "low" | "medium" | "high";
 
+export interface ToolSelection {
+  tool_id: string;
+  reason: string;
+  required_capabilities: string[];
+}
+
+export interface TaskIntent {
+  task: string;
+  summary: string;
+  required_capabilities: string[];
+}
+
 export interface ExecutionStep {
   id: string;
   title: string;
@@ -62,6 +74,8 @@ export interface TaskRunSnapshot {
   run_id: string;
   task: string;
   status: TaskStatus;
+  intent: TaskIntent | null;
+  selected_tools: ToolSelection[];
   plan: ExecutionPlan;
   approvals: ApprovalRequest[];
   artifacts: ExecutionArtifact[];
@@ -92,6 +106,12 @@ export type TaskRunEvent =
     }
   | {
       type: "approval_required";
+      seq: number;
+      run_id: string;
+      data: ApprovalRequest;
+    }
+  | {
+      type: "approval_resolved";
       seq: number;
       run_id: string;
       data: ApprovalRequest;

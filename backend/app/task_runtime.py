@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import uuid4
+
+from app.agents.execution_planner import ExecutionPlanner, PlannerOutput
+from app.task_schemas import (
+    ApprovalRequest,
+    ExecutionArtifact,
+    ExecutionPlan,
+    StepStatus,
+    TaskResult,
+    TaskRunSnapshot,
+    TaskStatus,
+    ToolSelection,
+)
+from app.tools.dispatcher import ToolDispatcher
+from app.tools.mock_tools import register_mock_tools
+from app.tools.registry import ToolRegistry
+
+
+@dataclass
+class TaskRunRecord:
+    run_id: str
+    task: str
+    planner_output: PlannerOutput
+    status: TaskStatus = TaskStatus.received
+    plan: ExecutionPlan | None = None
+    approvals: list[ApprovalRequest] = field(default_factory=list)
+    artifacts: list[ExecutionArtifact] = field(default_factory=list)
+    result: TaskResult | None = None
+    errors: list[dict[str, Any]] = field(default_factory=list)
+    approved_step_ids: set[str] = field(default_factory=set)
+    rejected_step_ids: set[str] = field(default_factory=set)
+    events: list[dict[str, Any]] = field(default_factory=list)
+    seq: int = 0
+
+    def snapshot(self) -> TaskRunSnapshot:
+        return TaskRunSnapshot(
+            run_id=self.run_id,
+            task=self.task,
+            status=self.status,
+            intent=self.planner_output.intent,
+            selected_tools=self.planner_output.selected_tools,
+            plan=self.plan,
+            approvals=self.approvals,
+            artifacts=self.artifacts,
+            result=self.result,
+            missing_capabilities=self.planner_output.missing_capabilities,
+            errors=self.errors,
+        )
+
+
+class TaskEventHub:
+    def __init__(self) -> None:
+        self._subscribers: dict[str, set[asyncio.Queue]] = {}
+
+    def subscribe(self, run_id: str) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue()
+        self._subscribers.setdefault(run_id, set()).add(queue)
+        return queue
+
+    def unsubscribe(self, run_id: str, queue: asyncio.Queue) -> None:
+        subscribers = self._subscribers.get(run_id)
+        if not subscribers:
+            return
+        subscribers.discard(queue)
+        if not subscribers:
+            self._subscribers.pop(run_id, None)
+
+    def publish(self, run_id: str, event: dict[str, Any]) -> None:
+        for queue in self._subscribers.get(run_id, set()):
+            queue.put_nowait(event)
+
+
+class TaskRunStore:
+    def __init__(
+        self,
+        registry: ToolRegistry | None = None,
+        dispatcher: ToolDispatcher | None = None,
+    ) -> None:
+        self.registry = registry or register_mock_tools(ToolRegistry())
+        self.planner = ExecutionPlanner(self.registry)
+        self.dispatcher = dispatcher or ToolDispatcher(self.registry)
+        self.hub = TaskEventHub()
+        self._runs: dict[str, TaskRunRecord] = {}
+
+    async def create_task(
+        self,
+        task: str,
+        selected_tools: list[ToolSelection] | None = None,
+    ) -> TaskRunRecord:
+        run_id = str(uuid4())
+        planner_output = self.planner.plan(task, selected_tools)
+        record = TaskRunRecord(
+            run_id=run_id,
+            task=task,
+            planner_output=planner_output,
+            status=TaskStatus.planning,
+            plan=planner_output.plan,
+        )
+        self._runs[run_id] = record
+
+        if planner_output.missing_capabilities:
+            record.status = TaskStatus.failed
+            record.errors = [
+                {
+                    "message": "Missing required capability.",
+                    "capabilities": planner_output.missing_capabilities,
+                }
+            ]
+            self._emit(record, "task_failed", {
+                "status": record.status.value,
+                "errors": record.errors,
+            })
+            return record
+
+        await self._dispatch(record)
+        return record
+
+    def get(self, run_id: str) -> TaskRunRecord | None:
+        return self._runs.get(run_id)
+
+    async def resolve_approval(
+        self,
+        run_id: str,
+        approval_id: str,
+        decision: str,
+    ) -> TaskRunRecord:
+        record = self._runs[run_id]
+        approval = next(
+            (approval for approval in record.approvals if approval.id == approval_id),
+            None,
+        )
+        if approval is None:
+            raise KeyError(approval_id)
+        if decision not in {"approved", "rejected"}:
+            raise ValueError("decision must be approved or rejected")
+
+        approval.status = decision
+        self._emit(record, "approval_resolved", approval.model_dump(mode="json"))
+
+        if decision == "rejected":
+            record.rejected_step_ids.add(approval.step_id)
+            record.plan = mark_step_status(record.plan, approval.step_id, StepStatus.skipped)
+            record.status = TaskStatus.failed
+            record.errors = [
+                *record.errors,
+                {"step_id": approval.step_id, "message": "Approval rejected."},
+            ]
+            self._emit(record, "task_failed", {
+                "status": record.status.value,
+                "errors": record.errors,
+            })
+            return record
+
+        record.approved_step_ids.add(approval.step_id)
+        await self._dispatch(record)
+        return record
+
+    async def stream(self, run_id: str):
+        record = self._runs[run_id]
+        queue = self.hub.subscribe(run_id)
+        try:
+            yield {
+                "type": "snapshot",
+                "seq": 0,
+                "run_id": run_id,
+                "data": record.snapshot().model_dump(mode="json"),
+            }
+            for event in record.events:
+                yield event
+            while True:
+                yield await queue.get()
+        finally:
+            self.hub.unsubscribe(run_id, queue)
+
+    async def _dispatch(self, record: TaskRunRecord) -> None:
+        if record.plan is None:
+            return
+        record.status = TaskStatus.executing
+        self._emit(record, "task_status", {"status": record.status.value})
+        result = await self.dispatcher.dispatch(
+            record.plan,
+            context={"task": record.task},
+            approved_step_ids=record.approved_step_ids,
+        )
+        record.status = result.status
+        record.plan = ExecutionPlan(steps=result.steps, rationale=record.plan.rationale)
+        record.approvals = merge_approvals(record.approvals, result.approvals)
+        record.artifacts = merge_artifacts(record.artifacts, result.artifacts)
+        record.result = result.result
+        record.errors = result.errors
+
+        for step in result.steps:
+            if step.status == StepStatus.failed:
+                self._emit(record, "step_failed", {
+                    "step_id": step.id,
+                    "message": next(
+                        (
+                            error["message"]
+                            for error in result.errors
+                            if error.get("step_id") == step.id
+                        ),
+                        "Step failed.",
+                    ),
+                })
+            else:
+                self._emit(record, "step_updated", {
+                    "step_id": step.id,
+                    "status": step.status.value,
+                })
+
+        for approval in result.approvals:
+            self._emit(record, "approval_required", approval.model_dump(mode="json"))
+
+        for artifact in result.artifacts:
+            self._emit(record, "artifact_created", artifact.model_dump(mode="json"))
+
+        if record.status == TaskStatus.awaiting_approval:
+            self._emit(record, "task_status", {"status": record.status.value})
+        elif record.status == TaskStatus.failed:
+            self._emit(record, "task_failed", {
+                "status": record.status.value,
+                "errors": record.errors,
+            })
+        else:
+            self._emit(record, "task_completed", {
+                "status": record.status.value,
+                "result": record.result.model_dump(mode="json") if record.result else None,
+            })
+
+    def _emit(self, record: TaskRunRecord, event_type: str, data: dict[str, Any]) -> None:
+        record.seq += 1
+        event = {
+            "type": event_type,
+            "seq": record.seq,
+            "run_id": record.run_id,
+            "data": data,
+        }
+        record.events.append(event)
+        self.hub.publish(record.run_id, event)
+
+
+def merge_approvals(
+    existing: list[ApprovalRequest],
+    incoming: list[ApprovalRequest],
+) -> list[ApprovalRequest]:
+    by_id = {approval.id: approval for approval in existing}
+    for approval in incoming:
+        if approval.id not in by_id:
+            by_id[approval.id] = approval
+    return list(by_id.values())
+
+
+def merge_artifacts(
+    existing: list[ExecutionArtifact],
+    incoming: list[ExecutionArtifact],
+) -> list[ExecutionArtifact]:
+    by_id = {artifact.id: artifact for artifact in existing}
+    for artifact in incoming:
+        by_id[artifact.id] = artifact
+    return list(by_id.values())
+
+
+def mark_step_status(
+    plan: ExecutionPlan | None,
+    step_id: str,
+    status: StepStatus,
+) -> ExecutionPlan | None:
+    if plan is None:
+        return None
+    return ExecutionPlan(
+        rationale=plan.rationale,
+        steps=[
+            step.model_copy(update={"status": status}) if step.id == step_id else step
+            for step in plan.steps
+        ],
+    )

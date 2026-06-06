@@ -1,5 +1,8 @@
 import json
 
+import pytest
+from fastapi.testclient import TestClient
+
 from tests.task_agent_fixtures import (
     all_task_fixtures,
     failed_tool_task,
@@ -56,3 +59,95 @@ def test_task_result_payload_carries_artifacts_and_next_actions():
     assert payload["result"]["summary"] == "Repository report is ready."
     assert payload["result"]["artifacts"][0]["id"] == "artifact_report"
     assert payload["result"]["next_actions"] == ["Review the report."]
+
+
+@pytest.fixture
+def client():
+    from app.main import app
+
+    return TestClient(app)
+
+
+def test_post_tasks_returns_task_run_snapshot(client):
+    resp = client.post("/tasks", json={"task": "Review this repository and write a report."})
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["run_id"]
+    assert data["status"] == "completed"
+    assert data["selected_tools"][0]["tool_id"] == "repo_analyzer_mock"
+    assert data["plan"]["steps"]
+    assert data["artifacts"]
+
+
+def test_post_tasks_reports_missing_capability(client):
+    resp = client.post("/tasks", json={"task": "Schedule a calendar meeting."})
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "failed"
+    assert data["missing_capabilities"] == ["calendar.write"]
+
+
+def test_task_approval_flow_approves_and_executes_high_risk_step(client):
+    resp = client.post("/tasks", json={"task": "Send a message to the stakeholder."})
+    data = resp.json()
+
+    assert data["status"] == "awaiting_approval"
+    approval = data["approvals"][0]
+
+    approved = client.post(
+        f"/tasks/{data['run_id']}/approvals/{approval['id']}",
+        json={"decision": "approved"},
+    )
+
+    assert approved.status_code == 200
+    next_data = approved.json()
+    assert next_data["approvals"][0]["status"] == "approved"
+    assert next_data["status"] == "completed"
+    assert next_data["artifacts"][0]["step_id"] == approval["step_id"]
+
+
+def test_task_approval_flow_rejects_without_running_step(client):
+    resp = client.post("/tasks", json={"task": "Send a message to the stakeholder."})
+    data = resp.json()
+    approval = data["approvals"][0]
+
+    rejected = client.post(
+        f"/tasks/{data['run_id']}/approvals/{approval['id']}",
+        json={"decision": "rejected"},
+    )
+
+    assert rejected.status_code == 200
+    next_data = rejected.json()
+    assert next_data["status"] == "failed"
+    assert next_data["approvals"][0]["status"] == "rejected"
+    assert next_data["plan"]["steps"][0]["status"] == "skipped"
+    assert next_data["artifacts"] == []
+
+
+@pytest.mark.asyncio
+async def test_task_stream_endpoint_returns_event_stream_response(client):
+    from app.main import stream_task
+
+    run_id = client.post("/tasks", json={"task": "Read README.md"}).json()["run_id"]
+    response = await stream_task(run_id)
+
+    assert response.media_type == "text/event-stream"
+
+
+@pytest.mark.asyncio
+async def test_task_store_stream_replays_snapshot_then_events():
+    from app.main import task_store
+
+    record = await task_store.create_task("Read README.md")
+    stream = task_store.stream(record.run_id)
+
+    first = await stream.__anext__()
+    second = await stream.__anext__()
+    await stream.aclose()
+
+    assert first["type"] == "snapshot"
+    assert first["data"]["run_id"] == record.run_id
+    assert second["seq"] > first["seq"]
+    json.dumps(second)
