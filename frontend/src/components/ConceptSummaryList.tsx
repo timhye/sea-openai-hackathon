@@ -14,7 +14,7 @@ export function ConceptSummaryList({ concepts }: ConceptSummaryListProps) {
   return (
     <section className="px-6 pb-6">
       <div className="mb-3 text-sm font-extrabold text-slate-800">
-        Key child concepts
+        Key sub-steps
       </div>
 
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">

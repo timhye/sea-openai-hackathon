@@ -2,7 +2,7 @@ import { ConceptGraph } from "@/types/conceptGraph";
 
 export const flashAttentionGraph: ConceptGraph = {
   id: "flashattention-root",
-  title: "FlashAttention Concept Map",
+  title: "FlashAttention Execution Plan",
   topic: "FlashAttention",
   description:
     "Explore the core ideas, mechanisms, and limitations behind memory-efficient attention.",
@@ -13,7 +13,7 @@ export const flashAttentionGraph: ConceptGraph = {
       id: "flashattention",
       label: "FlashAttention",
       kind: "root",
-      category: "Root concept",
+      category: "Root step",
       summary:
         "An IO-aware attention algorithm that reduces memory movement and speeds up Transformer attention.",
       support: "STRONG",
@@ -151,7 +151,7 @@ export const onlineSoftmaxGraph: ConceptGraph = {
       id: "online-softmax",
       label: "Online softmax",
       kind: "root",
-      category: "Root concept",
+      category: "Root step",
       summary:
         "A way to compute softmax incrementally across blocks while tracking normalization statistics.",
       support: "STRONG",
@@ -242,11 +242,11 @@ function buildFallbackGraph(topic: string): ConceptGraph {
   const rootId = normalized || "topic";
 
   return {
-    id: `${rootId}-concept-map`,
-    title: `${topic} Concept Map`,
+    id: `${rootId}-task-plan`,
+    title: `${topic} Execution Plan`,
     topic,
     description:
-      "A mock concept map showing how this topic can be decomposed into learning-friendly child concepts.",
+      "A mock task plan showing how this request can be decomposed into execution-friendly sub-steps.",
     layoutMode: "concept-map",
     rootId,
     nodes: [
@@ -254,8 +254,8 @@ function buildFallbackGraph(topic: string): ConceptGraph {
         id: rootId,
         label: topic,
         kind: "root",
-        category: "Root concept",
-        summary: `A generated learning map for ${topic}.`,
+        category: "Root step",
+        summary: `A generated execution plan for ${topic}.`,
         support: "MEDIUM",
       },
       {
@@ -264,7 +264,7 @@ function buildFallbackGraph(topic: string): ConceptGraph {
         kind: "child",
         category: "Foundation",
         summary: "The central mechanism or definition that anchors the topic.",
-        relationToParent: "This is the first concept to understand before exploring details.",
+        relationToParent: "This is the first step to understand before exploring details.",
         support: "MEDIUM",
       },
       {
@@ -273,7 +273,7 @@ function buildFallbackGraph(topic: string): ConceptGraph {
         kind: "child",
         category: "Motivation",
         summary: "The practical problem or learning reason that makes the topic useful.",
-        relationToParent: "This explains why the root concept is worth learning.",
+        relationToParent: "This explains why the root step is worth doing.",
         support: "MEDIUM",
       },
       {
@@ -282,7 +282,7 @@ function buildFallbackGraph(topic: string): ConceptGraph {
         kind: "child",
         category: "Mechanism",
         summary: "The process or internal structure that produces the result.",
-        relationToParent: "This connects the root concept to its operational details.",
+        relationToParent: "This connects the root step to its operational details.",
         support: "WEAK",
       },
       {
@@ -290,8 +290,8 @@ function buildFallbackGraph(topic: string): ConceptGraph {
         label: "Limitations",
         kind: "child",
         category: "Boundary",
-        summary: "Where the concept breaks down, becomes costly, or needs qualification.",
-        relationToParent: "This keeps the root concept from being overgeneralized.",
+        summary: "Where the step breaks down, becomes costly, or needs qualification.",
+        relationToParent: "This keeps the root step from being overgeneralized.",
         support: "WEAK",
       },
     ],

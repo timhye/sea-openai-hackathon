@@ -99,7 +99,7 @@ export function ConceptNodeCard({ data }: NodeProps<ConceptFlowNode>) {
 
       <div className="mt-4 flex items-center justify-between gap-3">
         <div className="text-xs font-bold text-indigo-600 opacity-0 transition group-hover:opacity-100">
-          Inspect concept
+          Inspect step
         </div>
 
         {roleLabel ? (

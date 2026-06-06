@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { useChatStore } from "@/store/useChatStore";
 
 const steps = [
-  "Thinking through the graph...",
-  "Finding relevant concepts...",
+  "Planning the run...",
+  "Finding relevant steps...",
   "Preparing answer...",
 ];
 
@@ -26,7 +26,7 @@ export function WorkingIndicator() {
       <div className="mb-4 flex items-center gap-3">
         <div className="h-2.5 w-2.5 animate-pulse rounded-full bg-indigo-600" />
         <div className="text-sm font-semibold text-slate-800">
-          {graphStatus || "Thinking through the graph..."}
+          {graphStatus || "Planning the run..."}
         </div>
       </div>
 

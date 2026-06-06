@@ -30,12 +30,12 @@ export function ChatShell() {
                 MA-KDS
               </div>
               <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">
-                Concept Map Chat
+                Task Agent
               </h1>
             </div>
 
             <div className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-500 shadow-sm">
-              Frontend MVP
+              Task MVP
             </div>
           </div>
         </header>
@@ -91,14 +91,14 @@ function EmptyGraphPanel({
     <article className="flex h-full min-h-[360px] flex-col overflow-hidden rounded-[32px] border border-slate-200/90 bg-gradient-to-b from-white to-slate-50 shadow-2xl shadow-slate-900/10">
       <div className="border-b border-slate-200/80 px-6 py-5">
         <div className="mb-2 text-xs font-extrabold uppercase tracking-[0.18em] text-indigo-600">
-          Persistent Graph
+          Run progress
         </div>
         <h2 className="text-xl font-semibold tracking-tight text-slate-950">
-          Full concept tree
+          Execution plan
         </h2>
         <p className="mt-2 text-sm leading-6 text-slate-500">
-          Enter the first topic to build the concept map. Follow-up queries
-          will focus this panel instead of creating separate graph cards.
+          Describe a task to build the first plan. Follow-up requests will
+          focus this panel instead of creating separate run views.
         </p>
       </div>
 
@@ -108,10 +108,10 @@ function EmptyGraphPanel({
             <Network size={22} strokeWidth={2.4} />
           </div>
           <div className="text-sm font-bold text-slate-800">
-            {isWorking ? status : "No graph yet"}
+            {isWorking ? status : "No run yet"}
           </div>
           <p className="mt-2 text-sm leading-6 text-slate-500">
-            The graph will stay here while the chat scrolls independently.
+            The run timeline will stay here while the chat scrolls independently.
           </p>
         </div>
       </div>

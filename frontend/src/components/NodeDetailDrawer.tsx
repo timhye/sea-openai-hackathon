@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef } from "react";
-import { BookOpen, ExternalLink, GitBranchPlus, MessageCircle, Quote, X } from "lucide-react";
+import { BookOpen, ExternalLink, X } from "lucide-react";
 import { useChatStore } from "@/store/useChatStore";
 import { SupportBadge } from "@/components/SupportBadge";
 import { getChildNodeIds, getNodePath, getSiblingNodeIds } from "@/utils/graphView";
@@ -12,7 +12,6 @@ export function NodeDetailDrawer() {
   const isDrawerOpen = useChatStore((state) => state.isDrawerOpen);
   const activeGraph = useChatStore((state) => state.activeGraph);
   const closeDrawer = useChatStore((state) => state.closeDrawer);
-  const submitTopic = useChatStore((state) => state.submitTopic);
   const focusNode = useChatStore((state) => state.focusNode);
   const citationsRef = useRef<HTMLElement | null>(null);
   const path = useMemo(() => {
@@ -66,7 +65,7 @@ export function NodeDetailDrawer() {
           <div className="border-b border-slate-200 px-6 py-5">
             <div className="mb-4 flex items-center justify-between">
               <div className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-extrabold uppercase tracking-[0.16em] text-indigo-600">
-                Concept detail
+                Step detail
               </div>
 
               <button
@@ -91,7 +90,7 @@ export function NodeDetailDrawer() {
           <div className="flex-1 space-y-6 overflow-y-auto px-6 py-6">
             <section>
               <h4 className="mb-2 text-sm font-extrabold text-slate-800">
-                Root path
+                Plan path
               </h4>
               <div className="rounded-2xl bg-slate-50 p-4 text-sm font-semibold leading-6 text-slate-600">
                 {path.map((node) => node.label).join(" / ")}
@@ -109,17 +108,17 @@ export function NodeDetailDrawer() {
 
             <section>
               <h4 className="mb-2 text-sm font-extrabold text-slate-800">
-                Relation to parent
+                Dependency context
               </h4>
               <p className="rounded-2xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
                 {selectedNode.relationToParent ??
-                  "This is the root concept for the current map."}
+                  "This is the root step for the current run."}
               </p>
             </section>
 
             <section>
               <h4 className="mb-3 text-sm font-extrabold text-slate-800">
-                Child concepts
+                Sub-steps
               </h4>
               {childNodes.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
@@ -136,7 +135,7 @@ export function NodeDetailDrawer() {
                 </div>
               ) : (
                 <p className="rounded-2xl bg-slate-50 p-4 text-sm leading-6 text-slate-500">
-                  No child concepts in this branch yet.
+                  No sub-steps in this branch yet.
                 </p>
               )}
             </section>
@@ -144,7 +143,7 @@ export function NodeDetailDrawer() {
             {siblingNodes.length > 0 ? (
               <section>
                 <h4 className="mb-3 text-sm font-extrabold text-slate-800">
-                  Nearby concepts
+                  Related steps
                 </h4>
                 <div className="flex flex-wrap gap-2">
                   {siblingNodes.map((node) => (
@@ -163,7 +162,7 @@ export function NodeDetailDrawer() {
 
             <section ref={citationsRef}>
               <h4 className="mb-3 text-sm font-extrabold text-slate-800">
-                Sources
+                References
               </h4>
 
               {selectedNode.sources && selectedNode.sources.length > 0 ? (
@@ -215,7 +214,7 @@ export function NodeDetailDrawer() {
                         No source details available
                       </div>
                       <div className="mt-1 text-sm leading-5 text-slate-500">
-                        This node did not include citation metadata.
+                        This step did not include reference metadata.
                       </div>
                     </div>
                   </div>
@@ -224,39 +223,6 @@ export function NodeDetailDrawer() {
             </section>
           </div>
 
-          <div className="border-t border-slate-200 p-5">
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => void submitTopic(`Explain ${selectedNode.label}`)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 py-3 text-xs font-bold text-slate-700 transition hover:border-indigo-200 hover:text-indigo-600"
-              >
-                <MessageCircle size={15} strokeWidth={2.5} />
-                Explain
-              </button>
-              <button
-                type="button"
-                onClick={() => void submitTopic(`Go deeper on ${selectedNode.label}`)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-indigo-600 px-3 py-3 text-xs font-bold text-white shadow-lg shadow-indigo-600/20 transition hover:-translate-y-0.5 hover:bg-indigo-500"
-              >
-                <GitBranchPlus size={15} strokeWidth={2.5} />
-                Go deeper
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  citationsRef.current?.scrollIntoView({
-                    behavior: "smooth",
-                    block: "start",
-                  })
-                }
-                className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 py-3 text-xs font-bold text-slate-700 transition hover:border-indigo-200 hover:text-indigo-600"
-              >
-                <Quote size={15} strokeWidth={2.5} />
-                Citations
-              </button>
-            </div>
-          </div>
         </div>
       </aside>
     </div>
