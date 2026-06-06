@@ -39,14 +39,17 @@ class InMemoryRuntime:
         concept: str,
         familiarity: str,
         max_depth: int | None = None,
+        build: bool = True,
     ) -> RunRecord:
         run_id = str(uuid4())
         depth = self._resolve_max_depth(max_depth)
         state = build_initial_state(concept, familiarity, depth)
         stream = registry.create(run_id)
+        stream.set_snapshot(_graph_payload(state))
         record = RunRecord(run_id=run_id, state=state, stream=stream)
         self._runs[run_id] = record
-        self.build_run(run_id)
+        if build:
+            self.build_run(run_id)
         return record
 
     def build_run(self, run_id: str) -> RunRecord:

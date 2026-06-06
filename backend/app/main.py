@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, HTTPException
@@ -14,6 +16,8 @@ from app.streaming.bus import format_sse
 
 app = FastAPI(title="MA-KDS")
 runtime = InMemoryRuntime(settings)
+_logger = logging.getLogger(__name__)
+_background_tasks: set[asyncio.Task] = set()
 
 app.add_middleware(
     CORSMiddleware,
@@ -39,15 +43,17 @@ class QueryRequest(BaseModel):
 
 
 @app.post("/run")
-def run(body: RunRequest) -> dict[str, str]:
+async def run(body: RunRequest) -> dict[str, str]:
     try:
         record = runtime.create_run(
             concept=body.concept,
             familiarity=body.familiarity,
             max_depth=body.max_depth,
+            build=False,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _launch_build(record.run_id)
     return {"run_id": record.run_id}
 
 
@@ -111,3 +117,19 @@ async def _stream_events(stream) -> AsyncIterator[str]:
                 return
     finally:
         stream.unsubscribe(queue)
+
+
+def _launch_build(run_id: str) -> asyncio.Task:
+    task = asyncio.create_task(asyncio.to_thread(runtime.build_run, run_id))
+    _background_tasks.add(task)
+    task.add_done_callback(_on_build_done)
+    return task
+
+
+def _on_build_done(task: asyncio.Task) -> None:
+    _background_tasks.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        _logger.error("graph build failed: %s", exc, exc_info=exc)

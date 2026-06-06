@@ -10,8 +10,14 @@ from app.runtime import InMemoryRuntime, RunNotFoundError
 def test_create_run_builds_complete_graph() -> None:
     runtime = InMemoryRuntime(load_settings())
 
-    record = runtime.create_run("FlashAttention", "know_name")
+    record = runtime.create_run("FlashAttention", "know_name", build=False)
 
+    status = runtime.get_status(record.run_id)
+    graph = runtime.get_graph(record.run_id)
+    assert status["stage"] == "building"
+    assert len(graph["nodes"]) == 6
+
+    runtime.build_run(record.run_id)
     status = runtime.get_status(record.run_id)
     graph = runtime.get_graph(record.run_id)
     assert status["stage"] == "complete"
