@@ -29,6 +29,12 @@ def _extract_text(response) -> str:
 async def research_node(state: PipelineState) -> dict:
     client = get_client()
     system_prompt = _get_prompt(state["layer"])
+    follow_up_query = str(state.get("query") or "").strip()
+    query_focus = (
+        f"\nFollow-up question to satisfy: {follow_up_query}"
+        if follow_up_query
+        else ""
+    )
 
     queries = [
         (
@@ -36,6 +42,7 @@ async def research_node(state: PipelineState) -> dict:
             f"Node: {state['parent_label']}\n"
             f"Known about this node: {state['parent_summary']}\n"
             f"This node's relationship to its parent: {state['parent_edge_type']}\n"
+            f"{query_focus}\n"
             f"Find broad, high-level information about this topic."
         ),
         (
@@ -43,6 +50,7 @@ async def research_node(state: PipelineState) -> dict:
             f"Node: {state['parent_label']}\n"
             f"Known about this node: {state['parent_summary']}\n"
             f"This node's relationship to its parent: {state['parent_edge_type']}\n"
+            f"{query_focus}\n"
             f"Find specific technical details, mechanisms, or lesser-known aspects."
         ),
     ]

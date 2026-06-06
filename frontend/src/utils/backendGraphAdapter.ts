@@ -91,7 +91,7 @@ export function backendSnapshotToConceptGraph(
 
   return {
     id: runId,
-    title: `${root?.label ?? topic} Concept Map`,
+    title: "Concept Map",
     topic: root?.label ?? topic,
     description: "A live generated knowledge graph built from typed backend graph state.",
     layoutMode: "learning-path",

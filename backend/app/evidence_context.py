@@ -51,9 +51,16 @@ def build_evidence_context(
         node_id: rank for rank, node_id in enumerate(fused_ranking, start=1)
     }
 
+    selected_ids = _unique_ids(
+        node_id for node_id in selected_node_ids or [] if node_id in node_by_id
+    )
+    selected_id_set = set(selected_ids)
     if selected_node_ids is not None:
         top_ids = _unique_ids(
-            node_id for node_id in selected_node_ids if node_id in node_by_id
+            [
+                *selected_ids,
+                *(node_id for node_id in fused_ranking if node_id in node_by_id),
+            ]
         )[:top_k]
     else:
         top_ids = [node_id for node_id in fused_ranking if node_id in node_by_id][:top_k]
@@ -83,6 +90,7 @@ def build_evidence_context(
                 semantic_score=semantic_scores.get(node_id, 0.0),
                 fusion_rank=fusion_rank_by_id.get(node_id),
                 is_neighbor=node_id not in top_id_set,
+                is_selected=node_id in selected_id_set,
             )
             for node_id in used_node_ids
             if node_id in node_by_id
@@ -254,11 +262,14 @@ def _retrieved_node(
     semantic_score: float,
     fusion_rank: int | None,
     is_neighbor: bool,
+    is_selected: bool,
 ) -> EvidenceRetrievedNode:
     if is_neighbor:
         relevance_reason = "Included as a one-hop neighbor connected to retrieved graph evidence."
     elif answer_mode == "initial":
         relevance_reason = "Selected as graph evidence for the initial answer after graph generation."
+    elif is_selected:
+        relevance_reason = "Selected from the current graph focus and kept alongside top BM25 and semantic matches."
     else:
         relevance_reason = "Ranked by BM25 and semantic similarity for this follow-up query."
 

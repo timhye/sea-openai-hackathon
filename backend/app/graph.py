@@ -7,6 +7,8 @@ the route layer with `ENABLE_LEGACY_CONCEPT_GRAPH=false`.
 
 from __future__ import annotations
 
+import re
+
 from langgraph.graph import StateGraph, START
 from langgraph.types import interrupt, Send
 
@@ -97,6 +99,11 @@ def _make_sends(state: MainState) -> list[Send]:
 
 
 _PRIORITY_WEIGHT = {"high": 1.0, "medium": 0.5, "low": 0.1}
+_QUERY_STOPWORDS = {
+    "about", "and", "are", "can", "could", "dont", "explain", "for", "get",
+    "how", "into", "its", "like", "me", "of", "on", "please", "saw", "that",
+    "the", "this", "to", "what", "why", "with", "you",
+}
 
 
 def bfs_score(node: dict) -> float:
@@ -230,6 +237,26 @@ def _append_sentence(text: object, sentence: str) -> str:
     return f"{current}. {sentence}"
 
 
+def _query_key_terms(query: str) -> list[str]:
+    return [
+        token
+        for token in re.split(r"[^a-z0-9]+", query.lower())
+        if len(token) > 2 and token not in _QUERY_STOPWORDS
+    ]
+
+
+def _context_supports_query(query: str, context: list[dict]) -> bool:
+    terms = _query_key_terms(query)
+    if not terms:
+        return True
+    context_text = " ".join(
+        str(part or "").lower()
+        for node in context
+        for part in (node.get("label"), node.get("summary"), node.get("verbose_detail"))
+    )
+    return any(term in context_text for term in terms)
+
+
 async def synthesize_initial_answer_node(state: MainState) -> dict:
     if state.get("initial_answer"):
         return {}
@@ -337,13 +364,27 @@ async def classify_query_node(state: MainState) -> dict:
         response_format=QueryAgentOutput,
     )
     result: QueryAgentOutput = resp.choices[0].message.parsed
+    action = result.action.value
+    target_node_id = result.target_node_id
+    rationale = result.rationale
+    if action == "answered" and not _context_supports_query(query, context):
+        action = "expand"
+        target_node_id = context[0]["id"] if context else None
+        missing_terms = ", ".join(_query_key_terms(query)[:3]) or "the requested topic"
+        rationale = _append_sentence(
+            rationale,
+            (
+                f"The retrieved graph evidence does not directly mention {missing_terms}, "
+                "so expanding the graph is safer than answering from general knowledge."
+            ),
+        )
 
     return {
         "query_context": context,
         "query_result": {
-            "action": result.action.value,
-            "target_node_id": result.target_node_id,
-            "rationale": result.rationale,
+            "action": action,
+            "target_node_id": target_node_id,
+            "rationale": rationale,
             "evidence_context": evidence_context,
         },
         "stage": "querying",
@@ -378,7 +419,7 @@ async def answer_query_node(state: MainState) -> dict:
             sources=state.get("sources", []),
             node_embeddings=state.get("node_embeddings", {}),
             selected_node_ids=selected_node_ids or None,
-            top_k=max(len(selected_node_ids), settings.query_top_k),
+            top_k=len(selected_node_ids) + settings.query_top_k,
             include_neighbors=action == "expand",
         )
     context = nodes_from_evidence(state.get("nodes") or context, evidence_context) or context
@@ -474,6 +515,7 @@ async def expand_query_node(state: MainState) -> dict:
 
     pipeline_input: PipelineState = {
         "concept": state["concept"],
+        "query": state.get("query"),
         "parent_id": target_node["id"],
         "parent_label": target_node["label"],
         "parent_summary": target_node.get("summary", ""),
