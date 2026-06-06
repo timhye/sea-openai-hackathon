@@ -137,6 +137,8 @@ async def test_build_parks_at_interrupt(patched):
     # build finished and parked: stage set by precompute_embeddings
     assert v["stage"] == "complete"
     assert v["initial_answer"]["synthesis"].startswith("FlashAttention reduces")
+    assert v["initial_answer"]["evidence_context"]["answer_mode"] == "initial"
+    assert v["initial_answer"]["evidence_context"]["used_node_ids"]
     # real L2 nodes were produced by the fanned-out pipeline
     assert any(n.get("layer") == "L2" for n in v["nodes"]), "no L2 nodes built"
     # no query has been asked yet
@@ -167,6 +169,9 @@ async def test_build_initial_answer_preserves_question_and_support(patched):
     )
     assert initial_answer["supporting_nodes"]
     assert initial_answer["supporting_nodes"][0]["id"] == "flashattention"
+    assert initial_answer["evidence_context"]["query"] == "explain flash attention"
+    assert initial_answer["evidence_context"]["retrieved_nodes"]
+    assert initial_answer["evidence_context"]["citations"]
 
 
 @pytest.mark.asyncio
@@ -186,3 +191,6 @@ async def test_query_resume_populates_result(patched):
     assert qr is not None, "query_result is None after resume — /query would return {}"
     assert qr.get("action") == "answered"
     assert "synthesis" in qr, "classify/answer did not run in a single resume — /query returns no answer"
+    assert qr["evidence_context"]["answer_mode"] == "follow_up"
+    assert qr["evidence_context"]["retrieved_nodes"]
+    assert qr["evidence_context"]["used_node_ids"]

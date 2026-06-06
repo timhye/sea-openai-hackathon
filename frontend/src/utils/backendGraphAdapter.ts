@@ -1,14 +1,21 @@
 import {
   BackendEdge,
+  BackendEvidenceContext,
   BackendGraphSnapshot,
+  BackendInitialAnswer,
   BackendNode,
+  BackendQueryResult,
   BackendSource,
   BackendStreamEvent,
 } from "@/types/backendGraph";
 import {
   ConceptEdge,
+  ConceptEvidenceContext,
   ConceptGraph,
+  ConceptInitialAnswer,
   ConceptNode,
+  ConceptQueryResult,
+  ConceptQuerySupportingNode,
   ConceptRelationType,
   ConceptSource,
   SupportLevel,
@@ -91,6 +98,21 @@ export function backendSnapshotToConceptGraph(
     rootId: root?.id ?? slugify(topic),
     nodes: normalizedSnapshot.nodes.map((node) => toConceptNode(node, edges, sourceById, nodeById)),
     edges: edges.map(toConceptEdge),
+    initialAnswer: toConceptInitialAnswer(normalizedSnapshot.initial_answer),
+  };
+}
+
+export function backendQueryResultToConceptQueryResult(
+  result: BackendQueryResult,
+): ConceptQueryResult {
+  return {
+    action: result.action,
+    targetNodeId: result.target_node_id,
+    rationale: result.rationale,
+    synthesis: result.synthesis,
+    supportingNodes: result.supporting_nodes?.map(toConceptSupportingNode),
+    newNodeIds: result.new_node_ids ? [...result.new_node_ids] : undefined,
+    evidenceContext: toConceptEvidenceContext(result.evidence_context),
   };
 }
 
@@ -120,6 +142,7 @@ function withUniqueNodeIds(snapshot: BackendGraphSnapshot): BackendGraphSnapshot
       target: firstUniqueIdByOriginal.get(edge.target) ?? edge.target,
     })),
     sources: snapshot.sources,
+    initial_answer: cloneInitialAnswer(snapshot.initial_answer),
   };
 }
 
@@ -128,14 +151,45 @@ function cloneSnapshot(snapshot: BackendGraphSnapshot): BackendGraphSnapshot {
     nodes: snapshot.nodes.map((node) => ({ ...node, sources: node.sources?.map((source) => ({ ...source })) })),
     edges: snapshot.edges.map((edge) => ({ ...edge })),
     sources: snapshot.sources.map((source) => ({ ...source })),
-    initial_answer: snapshot.initial_answer
-      ? {
-          ...snapshot.initial_answer,
-          supporting_nodes: snapshot.initial_answer.supporting_nodes?.map((node) => ({
-            ...node,
-          })),
-        }
-      : snapshot.initial_answer ?? null,
+    initial_answer: cloneInitialAnswer(snapshot.initial_answer),
+  };
+}
+
+function cloneInitialAnswer(
+  answer: BackendInitialAnswer | null | undefined,
+): BackendInitialAnswer | null {
+  if (!answer) return answer ?? null;
+
+  return {
+    ...answer,
+    supporting_nodes: answer.supporting_nodes?.map((node) => ({ ...node })),
+    evidence_context: cloneEvidenceContext(answer.evidence_context),
+  };
+}
+
+function cloneEvidenceContext(
+  context: BackendEvidenceContext | undefined,
+): BackendEvidenceContext | undefined {
+  if (!context) return undefined;
+
+  return {
+    ...context,
+    retrieved_nodes: context.retrieved_nodes.map((node) => ({
+      ...node,
+      source_ids: node.source_ids ? [...node.source_ids] : undefined,
+    })),
+    retrieved_edges: context.retrieved_edges.map((edge) => ({
+      ...edge,
+      source_ids: edge.source_ids ? [...edge.source_ids] : undefined,
+    })),
+    citations: context.citations.map((citation) => ({ ...citation })),
+    flow: context.flow.map((step) => ({
+      ...step,
+      used_node_ids: step.used_node_ids ? [...step.used_node_ids] : undefined,
+      used_edge_ids: step.used_edge_ids ? [...step.used_edge_ids] : undefined,
+    })),
+    used_node_ids: [...context.used_node_ids],
+    used_edge_ids: [...context.used_edge_ids],
   };
 }
 
@@ -224,9 +278,15 @@ function toConceptNode(
     kind: node.layer === "L0" ? "root" : "child",
     category: node.layer === "L0" ? "Root step" : parent?.label ?? node.layer,
     summary: node.summary,
+    verboseDetail: node.verbose_detail,
     relationToParent: parentEdge?.reason,
     support: toSupport(node.support_level),
     sources: sourcesForNode(node, sourceById),
+    sourceIds: node.source_ids,
+    bm25Score: node.bm25_score,
+    semanticScore: node.semantic_score,
+    fusionRank: node.fusion_rank,
+    relevanceReason: node.relevance_reason,
   };
 }
 
@@ -238,7 +298,84 @@ function toConceptEdge(edge: BackendEdge): ConceptEdge {
     target: isHierarchy ? edge.source : edge.target,
     relation: edge.type as ConceptRelationType,
     label: isHierarchy ? "contains" : edge.label ?? edge.type,
+    reason: edge.reason,
     sourceIds: edge.source_ids,
+  };
+}
+
+function toConceptInitialAnswer(
+  answer: BackendInitialAnswer | null | undefined,
+): ConceptInitialAnswer | null {
+  if (!answer) return answer ?? null;
+
+  return {
+    question: answer.question,
+    synthesis: answer.synthesis,
+    supportingNodes: answer.supporting_nodes?.map(toConceptSupportingNode),
+    evidenceContext: toConceptEvidenceContext(answer.evidence_context),
+  };
+}
+
+function toConceptSupportingNode(
+  node: { id: string; label: string; summary?: string },
+): ConceptQuerySupportingNode {
+  return {
+    id: node.id,
+    label: node.label,
+    summary: node.summary,
+  };
+}
+
+function toConceptEvidenceContext(
+  context: BackendEvidenceContext | undefined,
+): ConceptEvidenceContext | undefined {
+  if (!context) return undefined;
+
+  return {
+    query: context.query,
+    answerMode: context.answer_mode,
+    retrievedNodes: context.retrieved_nodes.map((node) => ({
+      id: node.id,
+      label: node.label,
+      summary: node.summary,
+      verboseDetail: node.verbose_detail,
+      layer: node.layer,
+      sourceIds: node.source_ids,
+      bm25Score: node.bm25_score,
+      semanticScore: node.semantic_score,
+      fusionRank: node.fusion_rank,
+      relevanceReason: node.relevance_reason,
+    })),
+    retrievedEdges: context.retrieved_edges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      type: edge.type,
+      label: edge.label,
+      reason: edge.reason,
+      sourceIds: edge.source_ids,
+    })),
+    citations: context.citations.map((citation) => ({
+      id: citation.id,
+      kind: citation.kind,
+      nodeId: citation.node_id,
+      edgeId: citation.edge_id,
+      sourceId: citation.source_id,
+      label: citation.label,
+      title: citation.title,
+      url: citation.url,
+      snippet: citation.snippet,
+    })),
+    flow: context.flow.map((step) => ({
+      id: step.id,
+      label: step.label,
+      description: step.description,
+      step: step.step,
+      usedNodeIds: step.used_node_ids ? [...step.used_node_ids] : undefined,
+      usedEdgeIds: step.used_edge_ids ? [...step.used_edge_ids] : undefined,
+    })),
+    usedNodeIds: [...context.used_node_ids],
+    usedEdgeIds: [...context.used_edge_ids],
   };
 }
 

@@ -26,8 +26,32 @@ def client():
                 "question": "explain flash attention",
                 "synthesis": "FlashAttention uses tiling.",
                 "supporting_nodes": [{"id": "a", "label": "A"}],
+                "evidence_context": {
+                    "query": "explain flash attention",
+                    "answer_mode": "initial",
+                    "retrieved_nodes": [],
+                    "retrieved_edges": [],
+                    "citations": [],
+                    "flow": [],
+                    "used_node_ids": ["a"],
+                    "used_edge_ids": [],
+                },
             },
-            "query_result": {"action": "answered", "synthesis": "It uses tiling.", "supporting_nodes": []},
+            "query_result": {
+                "action": "answered",
+                "synthesis": "It uses tiling.",
+                "supporting_nodes": [],
+                "evidence_context": {
+                    "query": "How does it work?",
+                    "answer_mode": "follow_up",
+                    "retrieved_nodes": [],
+                    "retrieved_edges": [],
+                    "citations": [],
+                    "flow": [],
+                    "used_node_ids": ["a"],
+                    "used_edge_ids": [],
+                },
+            },
         }))
         from app.main import app
         yield TestClient(app)
@@ -132,6 +156,7 @@ def test_get_graph_returns_nodes_edges_sources(client):
     data = resp.json()
     assert "nodes" in data and "edges" in data and "sources" in data
     assert data["initial_answer"]["synthesis"] == "FlashAttention uses tiling."
+    assert data["initial_answer"]["evidence_context"]["used_node_ids"] == ["a"]
 
 
 # --- SSE stream endpoint ----------------------------------------------------- #
@@ -218,6 +243,7 @@ def test_post_query_returns_result(client):
     data = resp.json()
     assert data["action"] == "answered"
     assert data["synthesis"] == "It uses tiling."
+    assert data["evidence_context"]["answer_mode"] == "follow_up"
 
 
 def test_post_query_unknown_run_id_returns_404(client_unknown):

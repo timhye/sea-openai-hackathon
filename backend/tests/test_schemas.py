@@ -5,7 +5,7 @@ from app.schemas import (
     Source, GraphNode, ResearchFinding, ResearchOutput,
     ContinueSignal, BranchPriority, ExpansionNode, ExpansionEdge, ExpansionOutput,
     LinkerMerge, LinkerAdditionalParent, LinkerOutput, GraphEdge,
-    QueryAction, QueryAgentOutput,
+    QueryAction, QueryAgentOutput, EvidenceContext,
 )
 
 
@@ -111,6 +111,34 @@ def test_expansion_output_valid():
     assert out.branch_priority == BranchPriority.high
 
 
+def test_expansion_node_accepts_verbose_detail():
+    node = ExpansionNode.model_validate({
+        "id": "sram_tiling",
+        "label": "SRAM Tiling",
+        "summary": "Tiles computation into SRAM blocks.",
+        "verbose_detail": "Detailed explanation of the SRAM tiling mechanism.",
+        "sources": [],
+        "support_level": "strong",
+        "layer": "L2",
+    })
+
+    assert node.verbose_detail == "Detailed explanation of the SRAM tiling mechanism."
+
+
+def test_graph_node_accepts_verbose_detail():
+    node = GraphNode.model_validate({
+        "id": "mechanism",
+        "label": "Mechanism",
+        "layer": "L1",
+        "summary": "How it works.",
+        "verbose_detail": "Detailed mechanism explanation.",
+        "source_ids": [],
+        "support_level": "strong",
+    })
+
+    assert node.verbose_detail == "Detailed mechanism explanation."
+
+
 def test_expansion_edge_accepts_source_ids():
     edge = ExpansionEdge.model_validate({
         "source": "tiling",
@@ -167,6 +195,59 @@ def test_query_agent_output_valid():
         "rationale": "Found in Mechanism node.",
     })
     assert out.action == QueryAction.answered
+
+
+def test_evidence_context_schema_accepts_full_contract():
+    context = EvidenceContext.model_validate({
+        "query": "How does tiling work?",
+        "answer_mode": "follow_up",
+        "retrieved_nodes": [
+            {
+                "id": "mechanism",
+                "label": "Mechanism",
+                "summary": "Uses tiling.",
+                "verbose_detail": "Tiling keeps blocks near SRAM.",
+                "layer": "L1",
+                "source_ids": [1],
+                "bm25_score": 0.42,
+                "semantic_score": 0.88,
+                "fusion_rank": 1,
+                "relevance_reason": "Ranked by graph retrieval.",
+            }
+        ],
+        "retrieved_edges": [
+            {
+                "id": "mechanism->flashattention:part_of",
+                "source": "mechanism",
+                "target": "flashattention",
+                "type": "part_of",
+                "label": "part_of",
+                "reason": "Mechanism is part of FlashAttention.",
+                "source_ids": [1],
+            }
+        ],
+        "citations": [
+            {
+                "id": "node_1",
+                "kind": "node",
+                "node_id": "mechanism",
+                "label": "Mechanism",
+                "snippet": "Uses tiling.",
+            }
+        ],
+        "flow": [
+            {
+                "step": "Retrieved graph nodes using BM25 and semantic search.",
+                "used_node_ids": ["mechanism"],
+                "used_edge_ids": [],
+            }
+        ],
+        "used_node_ids": ["mechanism"],
+        "used_edge_ids": ["mechanism->flashattention:part_of"],
+    })
+
+    assert context.answer_mode == "follow_up"
+    assert context.retrieved_nodes[0].fusion_rank == 1
 
 
 def test_flat_schemas_removed():

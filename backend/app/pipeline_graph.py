@@ -56,6 +56,7 @@ def map_results_node(state: PipelineState) -> dict:
             **node,
             "layer": state["layer"],
             "parent_id": state["parent_id"],
+            "verbose_detail": node.get("verbose_detail") or node.get("summary", ""),
             "branch_priority": exp.get("branch_priority", "low"),
             "continue_signal": exp.get("continue_signal", "LEAF"),
         }

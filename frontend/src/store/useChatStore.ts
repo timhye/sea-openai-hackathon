@@ -28,6 +28,7 @@ import {
 } from "@/utils/taskRunAdapter";
 import {
   applyBackendStreamEvent,
+  backendQueryResultToConceptQueryResult,
   backendSnapshotToConceptGraph,
   emptyBackendSnapshot,
 } from "@/utils/backendGraphAdapter";
@@ -177,6 +178,13 @@ function queryResultNodeIds(result: BackendQueryResult, graph: ConceptGraph): st
   );
 }
 
+function validEvidenceNodeIds(nodeIds: string[] | undefined, graph: ConceptGraph): string[] {
+  if (!nodeIds) return [];
+
+  const knownNodeIds = new Set(graph.nodes.map((node) => node.id));
+  return nodeIds.filter((nodeId) => knownNodeIds.has(nodeId));
+}
+
 async function errorText(response: Response) {
   try {
     const data = (await response.json()) as { detail?: unknown };
@@ -289,7 +297,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
         const graph = backendSnapshotToConceptGraph(runId, promptTopic, backendSnapshot);
         if (graph.nodes.length === 0) return;
 
-        const graphView = createOverviewGraphView(graph);
+        const initialEvidence = graph.initialAnswer?.evidenceContext;
+        const initialCitedNodeIds = validEvidenceNodeIds(
+          initialEvidence?.usedNodeIds,
+          graph,
+        );
+        const graphView =
+          isFinal && initialCitedNodeIds.length > 0
+            ? buildQueryGraphView({
+                matchedNodeIds: initialCitedNodeIds,
+                nodes: graph.nodes,
+                edges: graph.edges,
+                previous: stateAtSubmit.graphView,
+              })
+            : createOverviewGraphView(graph);
+        const initialAnswerText =
+          graph.initialAnswer?.synthesis?.trim() ||
+          `Full concept tree ready for ${graph.topic}. Ask a follow-up to focus, traverse, or branch from the graph.`;
         set((state) => ({
           activeGraph: graph,
           activeRunId: runId,
@@ -302,11 +326,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
           isDrawerOpen: isFinal ? false : state.isDrawerOpen,
           messages: updateAssistantMessage(state.messages, workingMessage.id, {
             isWorking: !isFinal,
-            content: isFinal
-              ? `Full concept tree ready for ${graph.topic}. Ask a follow-up to focus, traverse, or branch from the graph.`
-              : undefined,
+            content: isFinal ? initialAnswerText : undefined,
             graphView: isFinal ? graphView : undefined,
-            citedNodeIds: isFinal ? [graph.rootId] : undefined,
+            citedNodeIds: isFinal
+              ? initialCitedNodeIds.length > 0
+                ? initialCitedNodeIds
+                : [graph.rootId]
+              : undefined,
+            evidenceContext: isFinal ? initialEvidence : undefined,
           }),
         }));
       };
@@ -433,6 +460,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
 
       const queryResult = (await response.json()) as BackendQueryResult;
+      const conceptQueryResult = backendQueryResultToConceptQueryResult(queryResult);
       let nextGraph = graph;
 
       const finalGraphResponse = await fetch(`${API_BASE}/graph/${runId}`);
@@ -441,7 +469,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
         nextGraph = backendSnapshotToConceptGraph(runId, graph.topic, backendSnapshot);
       }
 
-      const citedNodeIds = queryResultNodeIds(queryResult, nextGraph);
+      const evidenceNodeIds = validEvidenceNodeIds(
+        conceptQueryResult.evidenceContext?.usedNodeIds,
+        nextGraph,
+      );
+      const citedNodeIds =
+        evidenceNodeIds.length > 0 ? evidenceNodeIds : queryResultNodeIds(queryResult, nextGraph);
       const newNodeIds = (queryResult.new_node_ids ?? []).filter((nodeId) =>
         nextGraph.nodes.some((node) => node.id === nodeId),
       );
@@ -483,6 +516,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 content: queryResultText(queryResult),
                 graphView,
                 citedNodeIds,
+                evidenceContext: conceptQueryResult.evidenceContext,
               }
             : message,
         ),

@@ -3,6 +3,7 @@
 import { Sparkles } from "lucide-react";
 import { ChatMessage as ChatMessageType } from "@/types/conceptGraph";
 import { ArtifactRenderer } from "@/components/ArtifactRenderer";
+import { EvidencePanel } from "@/components/EvidencePanel";
 import { WorkingIndicator } from "@/components/WorkingIndicator";
 import { useChatStore } from "@/store/useChatStore";
 import { uniqueCitedNodes } from "@/utils/chatCitations";
@@ -61,6 +62,11 @@ export function ChatMessage({ message }: ChatMessageProps) {
             )}
 
             <ArtifactRenderer artifacts={message.artifacts ?? []} />
+
+            <EvidencePanel
+              evidence={message.evidenceContext}
+              onFocusNode={focusNode}
+            />
 
             {citedNodes.length > 0 ? (
               <div className="mt-3 flex flex-wrap items-center gap-2">

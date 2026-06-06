@@ -21,13 +21,19 @@ export interface BackendNode {
   label: string;
   layer: string;
   summary: string;
+  verbose_detail?: string;
   support_level?: BackendSupportLevel;
   parent_id?: string | null;
   sources?: BackendSource[];
   source_ids?: number[];
+  bm25_score?: number;
+  semantic_score?: number;
+  fusion_rank?: number;
+  relevance_reason?: string;
 }
 
 export interface BackendEdge {
+  id?: string;
   source: string;
   target: string;
   type: BackendEdgeType;
@@ -35,6 +41,63 @@ export interface BackendEdge {
   reason?: string;
   support_level?: BackendSupportLevel;
   source_ids?: number[];
+}
+
+export type BackendEvidenceAnswerMode = "initial" | "follow_up";
+
+export interface BackendEvidenceNode {
+  id: string;
+  label: string;
+  summary?: string;
+  verbose_detail?: string;
+  layer?: string;
+  source_ids?: number[];
+  bm25_score?: number;
+  semantic_score?: number;
+  fusion_rank?: number;
+  relevance_reason?: string;
+}
+
+export interface BackendEvidenceEdge {
+  id: string;
+  source: string;
+  target: string;
+  type: string;
+  label?: string;
+  reason?: string;
+  source_ids?: number[];
+}
+
+export interface BackendEvidenceCitation {
+  id?: string;
+  kind?: "node" | "edge" | "source" | string;
+  node_id?: string;
+  edge_id?: string | null;
+  source_id?: number;
+  label?: string;
+  title?: string;
+  url?: string;
+  snippet?: string;
+}
+
+export interface BackendEvidenceFlowStep {
+  id?: string;
+  label?: string;
+  description?: string;
+  step?: string;
+  used_node_ids?: string[];
+  used_edge_ids?: string[];
+}
+
+export interface BackendEvidenceContext {
+  query: string;
+  answer_mode: BackendEvidenceAnswerMode;
+  retrieved_nodes: BackendEvidenceNode[];
+  retrieved_edges: BackendEvidenceEdge[];
+  citations: BackendEvidenceCitation[];
+  flow: BackendEvidenceFlowStep[];
+  used_node_ids: string[];
+  used_edge_ids: string[];
 }
 
 export interface BackendGraphSnapshot {
@@ -54,6 +117,7 @@ export interface BackendInitialAnswer {
   question: string;
   synthesis: string;
   supporting_nodes?: BackendQuerySupportingNode[];
+  evidence_context?: BackendEvidenceContext;
 }
 
 export interface BackendQueryResult {
@@ -63,6 +127,7 @@ export interface BackendQueryResult {
   synthesis?: string | null;
   supporting_nodes?: BackendQuerySupportingNode[];
   new_node_ids?: string[];
+  evidence_context?: BackendEvidenceContext;
 }
 
 export type BackendStreamEvent =
