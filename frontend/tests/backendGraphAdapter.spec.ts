@@ -1,7 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-import { BackendGraphSnapshot } from "../src/types/backendGraph";
-import { backendSnapshotToConceptGraph } from "../src/utils/backendGraphAdapter";
+import { BackendEvidenceContext, BackendGraphSnapshot } from "../src/types/backendGraph";
+import {
+  backendQueryResultToConceptQueryResult,
+  backendSnapshotToConceptGraph,
+} from "../src/utils/backendGraphAdapter";
 
 const baseSnapshot: BackendGraphSnapshot = {
   nodes: [
@@ -24,6 +27,55 @@ const baseSnapshot: BackendGraphSnapshot = {
   ],
   edges: [],
   sources: [],
+};
+
+const evidenceContext: BackendEvidenceContext = {
+  query: "How does FlashAttention use tiling?",
+  answer_mode: "initial",
+  retrieved_nodes: [
+    {
+      id: "mechanism",
+      label: "Mechanism",
+      summary: "How it works",
+      verbose_detail: "FlashAttention tiles attention to reduce HBM traffic.",
+      layer: "L1",
+      source_ids: [1],
+      bm25_score: 0.25,
+      semantic_score: 0.91,
+      fusion_rank: 1,
+      relevance_reason: "Directly explains tiling.",
+    },
+  ],
+  retrieved_edges: [
+    {
+      id: "mechanism:explains:flashattention",
+      source: "mechanism",
+      target: "flashattention",
+      type: "explains",
+      label: "explains",
+      reason: "Mechanism explains the root concept.",
+      source_ids: [1],
+    },
+  ],
+  citations: [
+    {
+      id: "citation-1",
+      kind: "source",
+      source_id: 1,
+      node_id: "mechanism",
+      label: "Mechanism source",
+      snippet: "Tiling evidence.",
+    },
+  ],
+  flow: [
+    {
+      step: "Retrieved graph nodes using BM25 and semantic search.",
+      used_node_ids: ["mechanism"],
+      used_edge_ids: [],
+    },
+  ],
+  used_node_ids: ["mechanism"],
+  used_edge_ids: ["mechanism:explains:flashattention"],
 };
 
 test("adapter implies hierarchy edges from parent_id during streaming", () => {
@@ -88,6 +140,107 @@ test("adapter preserves optional edge source ids", () => {
     expect.objectContaining({
       id: "mechanism:explains:flashattention",
       sourceIds: [1, 2],
+    }),
+  );
+});
+
+test("adapter propagates backend verbose detail to concept nodes", () => {
+  const graph = backendSnapshotToConceptGraph("run", "FlashAttention", {
+    ...baseSnapshot,
+    nodes: baseSnapshot.nodes.map((node) =>
+      node.id === "mechanism"
+        ? {
+            ...node,
+            verbose_detail: "Tiling keeps SRAM blocks small and reusable.",
+            bm25_score: 0.2,
+            semantic_score: 0.9,
+            fusion_rank: 1,
+            relevance_reason: "Relevant to memory access.",
+          }
+        : node,
+    ),
+  });
+
+  expect(graph.nodes).toContainEqual(
+    expect.objectContaining({
+      id: "mechanism",
+      verboseDetail: "Tiling keeps SRAM blocks small and reusable.",
+      bm25Score: 0.2,
+      semanticScore: 0.9,
+      fusionRank: 1,
+      relevanceReason: "Relevant to memory access.",
+    }),
+  );
+});
+
+test("adapter parses initial answer evidence context", () => {
+  const graph = backendSnapshotToConceptGraph("run", "FlashAttention", {
+    ...baseSnapshot,
+    initial_answer: {
+      question: "How does FlashAttention work?",
+      synthesis: "It uses tiling.",
+      supporting_nodes: [{ id: "mechanism", label: "Mechanism" }],
+      evidence_context: evidenceContext,
+    },
+  });
+
+  expect(graph.initialAnswer).toEqual(
+    expect.objectContaining({
+      question: "How does FlashAttention work?",
+      supportingNodes: [{ id: "mechanism", label: "Mechanism", summary: undefined }],
+      evidenceContext: expect.objectContaining({
+        query: "How does FlashAttention use tiling?",
+        answerMode: "initial",
+        usedNodeIds: ["mechanism"],
+        usedEdgeIds: ["mechanism:explains:flashattention"],
+      }),
+    }),
+  );
+  expect(graph.initialAnswer?.evidenceContext?.retrievedNodes[0]).toEqual(
+    expect.objectContaining({
+      id: "mechanism",
+      verboseDetail: "FlashAttention tiles attention to reduce HBM traffic.",
+      sourceIds: [1],
+      relevanceReason: "Directly explains tiling.",
+    }),
+  );
+  expect(graph.initialAnswer?.evidenceContext?.retrievedEdges[0]).toEqual(
+    expect.objectContaining({
+      id: "mechanism:explains:flashattention",
+      sourceIds: [1],
+      reason: "Mechanism explains the root concept.",
+    }),
+  );
+});
+
+test("adapter parses query result evidence context", () => {
+  const result = backendQueryResultToConceptQueryResult({
+    action: "answered",
+    target_node_id: "mechanism",
+    synthesis: "Tiling is the key mechanism.",
+    supporting_nodes: [{ id: "mechanism", label: "Mechanism" }],
+    new_node_ids: ["mechanism"],
+    evidence_context: {
+      ...evidenceContext,
+      answer_mode: "follow_up",
+    },
+  });
+
+  expect(result).toEqual(
+    expect.objectContaining({
+      action: "answered",
+      targetNodeId: "mechanism",
+      supportingNodes: [{ id: "mechanism", label: "Mechanism", summary: undefined }],
+      newNodeIds: ["mechanism"],
+      evidenceContext: expect.objectContaining({
+        answerMode: "follow_up",
+        retrievedNodes: [
+          expect.objectContaining({
+            id: "mechanism",
+            verboseDetail: "FlashAttention tiles attention to reduce HBM traffic.",
+          }),
+        ],
+      }),
     }),
   );
 });

@@ -25,6 +25,8 @@ function snapshot(
       missing_capabilities: [],
       errors: [],
       follow_up_of: null,
+      conversation: [],
+      debug: null,
       ...patch,
     },
   };
@@ -71,7 +73,7 @@ test("smoke: simple read-only task reaches completed result", () => {
       run_id: "read_only",
       data: {
         id: "artifact_repo",
-        type: "tool_output",
+        type: "tool_log",
         title: "Inspect repository",
         data: { summary: "Analyzed files." },
         step_id: "repo",
@@ -86,6 +88,7 @@ test("smoke: simple read-only task reaches completed result", () => {
         result: {
           summary: "Completed 1 step(s).",
           artifacts: [],
+          key_artifact_ids: [],
           next_actions: ["Review generated artifacts."],
         },
       },
