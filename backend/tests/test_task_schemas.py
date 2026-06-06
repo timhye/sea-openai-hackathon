@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from app.task_schemas import (
     ApprovalRequest,
+    ArtifactType,
     ExecutionArtifact,
     ExecutionPlan,
     ExecutionStep,
@@ -153,7 +154,7 @@ def test_task_result_accepts_artifacts_and_next_actions():
         "artifacts": [
             {
                 "id": "artifact_1",
-                "type": "report",
+                "type": "json",
                 "title": "Repository Summary",
                 "data": {"files": 12},
                 "step_id": "write_report",
@@ -163,14 +164,37 @@ def test_task_result_accepts_artifacts_and_next_actions():
                 "type": "text",
                 "title": "Plain Summary",
                 "data": "No blockers found.",
+                "step_id": "summarize",
             },
         ],
+        "key_artifact_ids": ["artifact_1"],
         "next_actions": ["Review the report."],
     })
 
     assert isinstance(result.artifacts[0], ExecutionArtifact)
-    assert result.artifacts[1].step_id is None
+    assert result.artifacts[0].type == ArtifactType.json
+    assert result.artifacts[1].step_id == "summarize"
+    assert result.key_artifact_ids == ["artifact_1"]
     assert result.next_actions == ["Review the report."]
+
+
+def test_execution_artifact_rejects_unknown_type_and_requires_step():
+    with pytest.raises(ValidationError):
+        ExecutionArtifact.model_validate({
+            "id": "artifact_1",
+            "type": "report",
+            "title": "Report",
+            "data": "body",
+            "step_id": "write_report",
+        })
+
+    with pytest.raises(ValidationError):
+        ExecutionArtifact.model_validate({
+            "id": "artifact_2",
+            "type": "markdown",
+            "title": "Report",
+            "data": "body",
+        })
 
 
 def test_task_schemas_are_independent_from_concept_graph_models():

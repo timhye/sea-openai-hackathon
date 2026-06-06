@@ -124,7 +124,7 @@ test("artifact events upsert deterministic artifacts", () => {
     run_id: "run_multi_tool",
     data: {
       id: "artifact_report",
-      type: "report",
+      type: "markdown",
       title: "Task Agent Report",
       data: "- Schemas exist",
       step_id: "write_report",

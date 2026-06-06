@@ -54,5 +54,11 @@ def test_task_result_payload_carries_artifacts_and_next_actions():
     payload = task_payload(fixture)
 
     assert payload["result"]["summary"] == "Repository report is ready."
-    assert payload["result"]["artifacts"][0]["id"] == "artifact_report"
+    assert payload["result"]["key_artifact_ids"] == ["write_report_markdown"]
+    assert payload["result"]["artifacts"][0]["id"] == "inspect_repo_tool_log"
+    assert {artifact["step_id"] for artifact in payload["artifacts"]} == {
+        "inspect_repo",
+        "collect_context",
+        "write_report",
+    }
     assert payload["result"]["next_actions"] == ["Review the report."]

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.artifacts import artifacts_from_tool_output
 from app.task_schemas import (
     ApprovalRequest,
     ExecutionArtifact,
@@ -44,6 +45,16 @@ def single_read_only_tool_task() -> TaskAgentFixture:
         input={"path": "README.md"},
         status=StepStatus.completed,
     )
+    artifact = artifacts_from_tool_output(
+        step_id=step.id,
+        tool_id=step.tool_id or "tool",
+        output={
+            "tool_id": step.tool_id,
+            "path": "README.md",
+            "content": "Setup instructions are available.",
+            "found": True,
+        },
+    )[0]
     return TaskAgentFixture(
         run_id="run_single_read_only",
         task="Read README.md and summarize the setup instructions.",
@@ -51,9 +62,11 @@ def single_read_only_tool_task() -> TaskAgentFixture:
         plan=ExecutionPlan(steps=[step], rationale="Read-only file access is enough."),
         result=TaskResult(
             summary="README.md was read successfully.",
-            artifacts=[],
+            artifacts=[artifact],
+            key_artifact_ids=[artifact.id],
             next_actions=["Share setup summary."],
         ),
+        artifacts=[artifact],
     )
 
 
@@ -86,12 +99,48 @@ def multi_tool_task() -> TaskAgentFixture:
             status=StepStatus.completed,
         ),
     ]
-    artifact = ExecutionArtifact(
-        id="artifact_report",
-        type="report",
-        title="Task Agent Report",
-        data="- Schemas exist\n- Tools registered",
-        step_id="write_report",
+    artifacts = [
+        *artifacts_from_tool_output(
+            step_id="inspect_repo",
+            tool_id="repo_analyzer_mock",
+            output={
+                "tool_id": "repo_analyzer_mock",
+                "path": "backend",
+                "file_count": 2,
+                "files": ["app/main.py", "app/config.py"],
+                "summary": "Analyzed 2 files under backend.",
+            },
+        ),
+        *artifacts_from_tool_output(
+            step_id="collect_context",
+            tool_id="web_search_mock",
+            output={
+                "tool_id": "web_search_mock",
+                "query": "task agent execution plans",
+                "results": [
+                    {
+                        "title": "Mock result for task agent execution plans",
+                        "url": "mock://search/task-agent-execution-plans",
+                        "snippet": "Deterministic background context.",
+                    }
+                ],
+            },
+        ),
+        *artifacts_from_tool_output(
+            step_id="write_report",
+            tool_id="report_writer_mock",
+            output={
+                "tool_id": "report_writer_mock",
+                "artifact": {
+                    "type": "markdown",
+                    "title": "Task Agent Report",
+                    "data": "- Schemas exist\n- Tools registered",
+                },
+            },
+        ),
+    ]
+    report_artifact = next(
+        artifact for artifact in artifacts if artifact.id == "write_report_markdown"
     )
     return TaskAgentFixture(
         run_id="run_multi_tool",
@@ -100,10 +149,11 @@ def multi_tool_task() -> TaskAgentFixture:
         plan=ExecutionPlan(steps=steps, rationale="Analyze before researching, then write."),
         result=TaskResult(
             summary="Repository report is ready.",
-            artifacts=[artifact],
+            artifacts=artifacts,
+            key_artifact_ids=[report_artifact.id],
             next_actions=["Review the report."],
         ),
-        artifacts=[artifact],
+        artifacts=artifacts,
     )
 
 
@@ -198,6 +248,7 @@ def artifact_producing_task() -> TaskAgentFixture:
         result=TaskResult(
             summary="Release note produced.",
             artifacts=[artifact],
+            key_artifact_ids=[artifact.id],
             next_actions=["Review markdown."],
         ),
         artifacts=[artifact],
@@ -226,7 +277,7 @@ def follow_up_refinement_task() -> TaskAgentFixture:
     ]
     artifact = ExecutionArtifact(
         id="artifact_refined_report",
-        type="report",
+        type="markdown",
         title="Refined Task Agent Report",
         data="- Approval gate added",
         step_id="refine_report",
@@ -239,6 +290,7 @@ def follow_up_refinement_task() -> TaskAgentFixture:
         result=TaskResult(
             summary="Prior report refined.",
             artifacts=[artifact],
+            key_artifact_ids=[artifact.id],
             next_actions=["Send for approval."],
         ),
         artifacts=[artifact],

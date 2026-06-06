@@ -32,6 +32,17 @@ class ToolRiskLevel(str, Enum):
     high = "high"
 
 
+class ArtifactType(str, Enum):
+    text = "text"
+    markdown = "markdown"
+    json = "json"
+    table = "table"
+    file = "file"
+    link = "link"
+    chart = "chart"
+    tool_log = "tool_log"
+
+
 class ToolDefinition(BaseModel):
     id: str
     name: str
@@ -76,13 +87,14 @@ class ApprovalRequest(BaseModel):
 
 class ExecutionArtifact(BaseModel):
     id: str
-    type: str
+    type: ArtifactType
     title: str
-    data: dict[str, Any] | str
-    step_id: str | None = None
+    data: dict[str, Any] | list[Any] | str | int | float | bool | None
+    step_id: str
 
 
 class TaskResult(BaseModel):
     summary: str
     artifacts: list[ExecutionArtifact]
+    key_artifact_ids: list[str] = Field(default_factory=list)
     next_actions: list[str]

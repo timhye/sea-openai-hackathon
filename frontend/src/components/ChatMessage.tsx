@@ -5,6 +5,7 @@ import {
   ChatMessage as ChatMessageType,
   ConceptNode,
 } from "@/types/conceptGraph";
+import { ArtifactRenderer } from "@/components/ArtifactRenderer";
 import { WorkingIndicator } from "@/components/WorkingIndicator";
 import { useChatStore } from "@/store/useChatStore";
 
@@ -63,6 +64,8 @@ export function ChatMessage({ message }: ChatMessageProps) {
                 {message.content}
               </div>
             )}
+
+            <ArtifactRenderer artifacts={message.artifacts ?? []} />
 
             {citedNodes.length > 0 ? (
               <div className="mt-3 flex flex-wrap items-center gap-2">
