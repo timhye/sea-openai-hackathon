@@ -19,6 +19,7 @@ from app.schemas import (
     ExpansionOutput, ExpansionNode, ExpansionEdge,
     ContinueSignal, BranchPriority, SupportLevel, EdgeType,
     LinkerOutput, QueryAgentOutput, QueryAction,
+    SemanticLinkOutput,
 )
 
 
@@ -59,6 +60,8 @@ async def _parse(**kwargs):
         parsed = LinkerOutput(merges=[], additional_parents=[])
     elif rf is QueryAgentOutput:
         parsed = QueryAgentOutput(action=QueryAction.answered, target_node_id=None, rationale="found in Mechanism")
+    elif rf is SemanticLinkOutput:
+        parsed = SemanticLinkOutput(links=[])
     else:
         raise AssertionError(f"unexpected response_format: {rf}")
     msg = SimpleNamespace(parsed=parsed)
@@ -111,6 +114,7 @@ def patched(monkeypatch):
     for mod in ("research", "expansion", "linker"):
         monkeypatch.setattr(f"app.agents.{mod}.get_client", lambda: fake)
     monkeypatch.setattr("app.reconciliation.get_client", lambda: fake)
+    monkeypatch.setattr("app.semantic_links.get_client", lambda: fake)
     monkeypatch.setattr("app.graph.get_client", lambda: fake)
     return fake
 

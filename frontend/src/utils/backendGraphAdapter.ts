@@ -182,6 +182,7 @@ function toConceptEdge(edge: BackendEdge): ConceptEdge {
     target: isHierarchy ? edge.source : edge.target,
     relation: edge.type as ConceptRelationType,
     label: isHierarchy ? "contains" : edge.label ?? edge.type,
+    sourceIds: edge.source_ids,
   };
 }
 

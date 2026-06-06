@@ -267,6 +267,30 @@ export function createExpansionGraphView(params: {
   };
 }
 
+export function shouldShowEdgeLabel({
+  relation,
+  source,
+  target,
+  graphView,
+}: {
+  relation?: ConceptRelationType;
+  source: string;
+  target: string;
+  graphView?: GraphViewState | null;
+}): boolean {
+  if (relation === "part_of") return true;
+  if (!graphView || graphView.mode === "overview") return false;
+  if (graphView.mode === "node_detail") return true;
+
+  const highlightedNodeIds = new Set(graphView.highlightedNodeIds);
+  if (highlightedNodeIds.has(source) || highlightedNodeIds.has(target)) {
+    return true;
+  }
+
+  const focusedNodeIds = new Set(graphView.focusedNodeIds);
+  return focusedNodeIds.has(source) || focusedNodeIds.has(target);
+}
+
 export function buildGraphViewFromFocusedIds(
   focusedNodeIds: string[],
   graph: ConceptGraph,

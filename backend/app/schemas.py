@@ -1,7 +1,7 @@
 from __future__ import annotations
 from enum import Enum
-from typing import Optional
-from pydantic import BaseModel
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
 
 
 class Familiarity(str, Enum):
@@ -84,6 +84,7 @@ class ExpansionEdge(BaseModel):
     type: EdgeType
     reason: str
     support_level: SupportLevel
+    source_ids: list[int] = Field(default_factory=list)
 
 
 class ExpansionOutput(BaseModel):
@@ -128,6 +129,7 @@ class GraphEdge(BaseModel):
     label: str
     reason: str
     support_level: SupportLevel
+    source_ids: list[int] = Field(default_factory=list)
 
 
 class GraphSnapshot(BaseModel):
@@ -149,3 +151,16 @@ class QueryAgentOutput(BaseModel):
     action: QueryAction
     target_node_id: Optional[str] = None
     rationale: str
+
+
+class SemanticLinkDecision(BaseModel):
+    source: str
+    target: str
+    type: EdgeType | Literal["none"]
+    reason: str
+    support_level: SupportLevel
+    source_ids: list[int] = Field(default_factory=list)
+
+
+class SemanticLinkOutput(BaseModel):
+    links: list[SemanticLinkDecision]

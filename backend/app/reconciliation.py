@@ -1,17 +1,12 @@
 import json
 import logging
-from app.agents.base import get_client, strip_json_fences
+from app.agents.base import get_client, load_prompt, strip_json_fences
 from app.config import settings
 
 _logger = logging.getLogger(__name__)
 
-_SYSTEM_PROMPT = (
-    "You are a reconciliation agent. Given a set of sibling knowledge nodes (all children of the same layer), "
-    "identify: (1) nodes that represent the same concept and should be merged (merges), "
-    "(2) pairs of sibling nodes that should be cross-linked because they are closely related (cross_links). "
-    'Return JSON: {"merges":[{"node_a_id":"...","node_b_id":"...","canonical_label":"..."}],'
-    '"cross_links":[{"source":"...","target":"...","reason":"..."}]}'
-)
+def _edge_source_ids(value) -> list[int]:
+    return [source_id for source_id in value or [] if isinstance(source_id, int)]
 
 
 async def reconcile_node(state: dict) -> dict:
@@ -30,7 +25,7 @@ async def reconcile_node(state: dict) -> dict:
         resp = await client.chat.completions.create(
             model=settings.cheap_model,
             messages=[
-                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "system", "content": load_prompt("reconciliation", "v1")},
                 {"role": "user", "content": f"Sibling nodes in {layer_str}:\n{node_summary}"},
             ],
         )
@@ -59,6 +54,7 @@ async def reconcile_node(state: dict) -> dict:
             "label": "compares_with",
             "reason": cl.get("reason", ""),
             "support_level": "moderate",
+            "source_ids": _edge_source_ids(cl.get("source_ids")),
         })
 
     node_ids = {n["id"] for n in state["nodes"]}

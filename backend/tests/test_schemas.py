@@ -4,7 +4,7 @@ from app.schemas import (
     Familiarity, SupportLevel, EdgeType, NodeLayer,
     Source, GraphNode, ResearchFinding, ResearchOutput,
     ContinueSignal, BranchPriority, ExpansionNode, ExpansionEdge, ExpansionOutput,
-    LinkerMerge, LinkerAdditionalParent, LinkerOutput,
+    LinkerMerge, LinkerAdditionalParent, LinkerOutput, GraphEdge,
     QueryAction, QueryAgentOutput,
 )
 
@@ -109,6 +109,46 @@ def test_expansion_output_valid():
     out = ExpansionOutput.model_validate(data)
     assert out.continue_signal == ContinueSignal.EXPAND_DEEPER
     assert out.branch_priority == BranchPriority.high
+
+
+def test_expansion_edge_accepts_source_ids():
+    edge = ExpansionEdge.model_validate({
+        "source": "tiling",
+        "target": "online_softmax",
+        "type": "explains",
+        "reason": "The research findings cite this relationship.",
+        "support_level": "strong",
+        "source_ids": [1],
+    })
+
+    assert edge.source_ids == [1]
+
+
+def test_graph_edge_accepts_source_ids():
+    edge = GraphEdge.model_validate({
+        "source": "tiling",
+        "target": "online_softmax",
+        "type": "explains",
+        "label": "explains",
+        "reason": "The paper connects tiled SRAM blocks to online softmax.",
+        "support_level": "strong",
+        "source_ids": [2, 3],
+    })
+
+    assert edge.source_ids == [2, 3]
+
+
+def test_graph_edge_defaults_source_ids_to_empty_list():
+    edge = GraphEdge.model_validate({
+        "source": "tiling",
+        "target": "online_softmax",
+        "type": "explains",
+        "label": "explains",
+        "reason": "The relationship is generated without direct evidence.",
+        "support_level": "moderate",
+    })
+
+    assert edge.source_ids == []
 
 
 def test_linker_output_valid():

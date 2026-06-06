@@ -16,6 +16,7 @@ def patched(monkeypatch):
     for mod in ("research", "expansion", "linker"):
         monkeypatch.setattr(f"app.agents.{mod}.get_client", lambda: fake)
     monkeypatch.setattr("app.reconciliation.get_client", lambda: fake)
+    monkeypatch.setattr("app.semantic_links.get_client", lambda: fake)
     monkeypatch.setattr("app.graph.get_client", lambda: fake)
     return fake
 

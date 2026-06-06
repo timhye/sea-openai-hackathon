@@ -1,4 +1,10 @@
-from app.postprocessing import collapse_citations, dedup_edges, dedup_nodes, insert_target_edges
+from app.postprocessing import (
+    collapse_citations,
+    dedup_edges,
+    dedup_nodes,
+    insert_target_edges,
+    postprocess_node,
+)
 
 
 def test_collapse_citations_deduplicates_by_url():
@@ -105,3 +111,33 @@ def test_insert_target_edges_adds_part_of_even_when_semantic_edge_exists():
     result = insert_target_edges(nodes, existing)
     types = {e["type"] for e in result}
     assert types == {"explains", "part_of"}
+
+
+def test_postprocessing_remaps_edge_source_ids():
+    state = {
+        "sources": [
+            {"local_id": 10, "url": "https://a.com", "title": "A", "publisher": "P"},
+            {"local_id": 20, "url": "https://b.com", "title": "B", "publisher": "P"},
+            {"local_id": 30, "url": "https://a.com", "title": "A duplicate", "publisher": "P"},
+        ],
+        "nodes": [
+            {"id": "root", "label": "Root", "layer": "L0", "sources": []},
+            {"id": "child", "label": "Child", "layer": "L1", "sources": []},
+        ],
+        "edges": [
+            {
+                "source": "child",
+                "target": "root",
+                "type": "explains",
+                "label": "explains",
+                "reason": "Source-supported edge.",
+                "support_level": "strong",
+                "source_ids": [30, 20, 999],
+            }
+        ],
+    }
+
+    result = postprocess_node(state)
+
+    edge = next(e for e in result["edges"] if e["type"] == "explains")
+    assert edge["source_ids"] == [1, 2]

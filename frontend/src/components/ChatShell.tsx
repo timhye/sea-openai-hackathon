@@ -97,7 +97,7 @@ function EmptyGraphPanel({
           Full concept tree
         </h2>
         <p className="mt-2 text-sm leading-6 text-slate-500">
-          Enter the first topic to build the complete mock tree. Follow-up queries
+          Enter the first topic to build the concept map. Follow-up queries
           will focus this panel instead of creating separate graph cards.
         </p>
       </div>

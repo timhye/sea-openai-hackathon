@@ -49,6 +49,21 @@ async def test_reconcile_node_adds_cross_link():
 
 
 @pytest.mark.asyncio
+async def test_reconciliation_preserves_edge_source_ids():
+    payload = '{"merges": [], "cross_links": [{"source": "tiling", "target": "softmax", "reason": "Both cite the same implementation note.", "source_ids": [2]}]}'
+
+    with patch("app.reconciliation.get_client") as mock_get_client:
+        mock_client = AsyncMock()
+        mock_client.chat.completions.create = AsyncMock(return_value=_mock_llm(payload))
+        mock_get_client.return_value = mock_client
+
+        result = await reconcile_node(_make_state())
+
+    cross = [e for e in result["edges"] if e["type"] == "compares_with"]
+    assert cross[0]["source_ids"] == [2]
+
+
+@pytest.mark.asyncio
 async def test_reconcile_node_merge_removes_node():
     payload = '{"merges": [{"node_a_id": "tiling", "node_b_id": "softmax", "canonical_label": "Tiling"}], "cross_links": []}'
 
