@@ -2,6 +2,11 @@ MA-KDS Hackathon App
 
 This repo contains a FastAPI + LangGraph backend and a Next.js ReactFlow frontend for building and querying concept knowledge graphs.
 
+The product is pivoting toward a task-agent runtime. The current concept-map
+flow remains as legacy behavior while the new task API is built in parallel.
+See `docs/task-agent-product-contract.md` for the pivot contract and migration
+boundaries.
+
 ## Run locally
 
 Backend:
