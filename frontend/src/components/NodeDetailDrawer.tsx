@@ -38,6 +38,8 @@ export function NodeDetailDrawer() {
 
   if (!selectedNode) return null;
 
+  const detailedEvidence = selectedNode.verboseDetail;
+
   return (
     <div
       className={[
@@ -105,6 +107,17 @@ export function NodeDetailDrawer() {
                 {selectedNode.summary}
               </p>
             </section>
+
+            {detailedEvidence ? (
+              <section>
+                <h4 className="mb-2 text-sm font-extrabold text-slate-800">
+                  Detailed evidence
+                </h4>
+                <p className="rounded-2xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
+                  {detailedEvidence}
+                </p>
+              </section>
+            ) : null}
 
             <section>
               <h4 className="mb-2 text-sm font-extrabold text-slate-800">
