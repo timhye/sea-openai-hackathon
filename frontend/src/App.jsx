@@ -91,15 +91,13 @@ export default function App() {
       setRunId(nextRunId);
       setEvents((items) => [...items, { label: `Run ${shortId(nextRunId)} ready`, tone: "ok" }]);
 
-      const [statusResponse, graphResponse] = await Promise.all([
-        fetch(`${API_URL}/status/${nextRunId}`),
-        fetch(`${API_URL}/graph/${nextRunId}`),
-      ]);
-      if (!statusResponse.ok || !graphResponse.ok) {
-        throw new Error("Backend returned an incomplete run.");
+      const nextStatus = await waitForBuild(nextRunId, (stage) => {
+        setEvents((items) => [...items, { label: `Stage: ${stage}`, tone: "active" }]);
+      });
+      const graphResponse = await fetch(`${API_URL}/graph/${nextRunId}`);
+      if (!graphResponse.ok) {
+        throw new Error("Backend returned an incomplete graph.");
       }
-
-      const nextStatus = await statusResponse.json();
       const nextGraph = await graphResponse.json();
       setStatus(nextStatus.stage);
       setGraph(nextGraph);
@@ -456,4 +454,30 @@ async function errorMessage(response) {
   } catch {
     return response.statusText;
   }
+}
+
+async function waitForBuild(runId, onStage) {
+  let lastStage = "";
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    const response = await fetch(`${API_URL}/status/${runId}`);
+    if (!response.ok) {
+      throw new Error(await errorMessage(response));
+    }
+    const status = await response.json();
+    if (status.stage !== lastStage) {
+      lastStage = status.stage;
+      onStage(status.stage);
+    }
+    if (status.stage === "complete") {
+      return status;
+    }
+    await delay(250);
+  }
+  throw new Error("Graph build timed out.");
+}
+
+function delay(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
