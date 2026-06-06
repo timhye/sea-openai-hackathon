@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { displayEdgeEndpoints } from "./graphModel.js";
+
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
 const FAMILIARITIES = [
@@ -333,8 +335,9 @@ function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode }) {
         </defs>
         <g className="edgeLayer">
           {edges.map((edge, index) => {
-            const source = layout.get(edge.source);
-            const target = layout.get(edge.target);
+            const displayEdge = displayEdgeEndpoints(edge);
+            const source = layout.get(displayEdge.source);
+            const target = layout.get(displayEdge.target);
             if (!source || !target) {
               return null;
             }
