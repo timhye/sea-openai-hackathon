@@ -10,8 +10,11 @@ from app.task_schemas import (
     ExecutionStep,
     PlannerContext,
     StepStatus,
+    TaskDebugInfo,
+    TaskPromptSource,
     TaskResult,
     TaskStatus,
+    TaskTraceMetadata,
     ToolDefinition,
     ToolRiskLevel,
     ToolSelection,
@@ -225,6 +228,46 @@ def test_planner_context_accepts_prior_conversation_and_artifacts():
     assert isinstance(context.prior_turns[0], ConversationTurn)
     assert context.prior_turns[0].role == "user"
     assert context.artifacts[0].id == "artifact_report"
+
+
+def test_task_debug_info_makes_trace_and_prompt_source_explicit():
+    debug = TaskDebugInfo.model_validate({
+        "trace_name": "task_run",
+        "prompt_source": {
+            "type": "prompt_file",
+            "label": "task planner v1",
+            "path": "backend/prompts/task_planner/v1.md",
+        },
+        "planner_rationale": "Search before writing.",
+        "selected_tools": [
+            {
+                "tool_id": "web_search_mock",
+                "reason": "Needs context.",
+                "required_capabilities": ["web.search"],
+            }
+        ],
+        "step_logs": [
+            {
+                "step_id": "search",
+                "span_name": "execute_step",
+                "message": "Search completed.",
+                "status": "completed",
+                "metadata": {"tool_id": "web_search_mock"},
+            }
+        ],
+        "metadata": {
+            "run_id": "run_1",
+            "selected_tool_ids": ["web_search_mock"],
+            "approval_count": 0,
+            "artifact_count": 1,
+            "final_status": "completed",
+        },
+    })
+
+    assert isinstance(debug.prompt_source, TaskPromptSource)
+    assert isinstance(debug.metadata, TaskTraceMetadata)
+    assert debug.trace_name == "task_run"
+    assert debug.step_logs[0].span_name == "execute_step"
 
 
 def test_task_schemas_are_independent_from_concept_graph_models():

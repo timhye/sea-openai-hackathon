@@ -22,6 +22,7 @@ export function emptyTaskRunState(runId = ""): TaskRunState {
     errors: [],
     follow_up_of: null,
     conversation: [],
+    debug: null,
     lastSeq: -1,
   };
 }
@@ -119,6 +120,15 @@ export function applyTaskRunEvent(
         event.seq,
       );
 
+    case "debug_updated":
+      return withSeq(
+        {
+          ...state,
+          debug: mergeDebugInfo(state.debug, event.data),
+        },
+        event.seq,
+      );
+
     case "task_status":
       return withSeq({ ...state, status: event.data.status }, event.seq);
 
@@ -145,6 +155,40 @@ export function applyTaskRunEvent(
         event.seq,
       );
   }
+}
+
+function mergeDebugInfo(
+  current: TaskRunState["debug"],
+  patch: Partial<NonNullable<TaskRunState["debug"]>>,
+): TaskRunState["debug"] {
+  if (!current) {
+    return {
+      trace_name: patch.trace_name ?? "task_run",
+      prompt_source: patch.prompt_source ?? { type: "inline", label: "inline prompt" },
+      planner_rationale: patch.planner_rationale ?? "",
+      selected_tools: patch.selected_tools ?? [],
+      step_logs: patch.step_logs ?? [],
+      errors: patch.errors ?? [],
+      metadata: patch.metadata ?? {
+        run_id: "",
+        selected_tool_ids: [],
+        approval_count: 0,
+        artifact_count: 0,
+        final_status: "received",
+      },
+    };
+  }
+
+  return {
+    ...current,
+    ...patch,
+    selected_tools: patch.selected_tools ?? current.selected_tools,
+    step_logs: patch.step_logs
+      ? [...current.step_logs, ...patch.step_logs]
+      : current.step_logs,
+    errors: patch.errors ?? current.errors,
+    metadata: patch.metadata ? { ...current.metadata, ...patch.metadata } : current.metadata,
+  };
 }
 
 export function applyTaskRunEvents(events: TaskRunEvent[]): TaskRunState {

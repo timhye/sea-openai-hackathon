@@ -10,9 +10,13 @@ from app.task_schemas import (
     ExecutionPlan,
     ExecutionStep,
     StepStatus,
+    TaskDebugInfo,
+    TaskPromptSource,
     TaskResult,
     TaskStatus,
+    TaskTraceMetadata,
     ToolRiskLevel,
+    ToolSelection,
 )
 from app.tools.mock_tools import register_mock_tools
 from app.tools.registry import ToolRegistry
@@ -30,6 +34,7 @@ class TaskAgentFixture:
     missing_capabilities: list[str] = field(default_factory=list)
     errors: list[dict[str, Any]] = field(default_factory=list)
     follow_up_of: str | None = None
+    debug: TaskDebugInfo | None = None
 
 
 def create_task_tool_registry() -> ToolRegistry:
@@ -310,7 +315,57 @@ def all_task_fixtures() -> list[TaskAgentFixture]:
     ]
 
 
+def _debug_info(fixture: TaskAgentFixture) -> TaskDebugInfo:
+    selected_tools = [
+        ToolSelection(
+            tool_id=tool_id,
+            reason=f"Selected for planned step '{step.title}'.",
+            required_capabilities=[],
+        )
+        for step in fixture.plan.steps
+        if (tool_id := step.tool_id)
+    ]
+    return TaskDebugInfo(
+        trace_name="task_message" if fixture.follow_up_of else "task_run",
+        prompt_source=TaskPromptSource(
+            type="prompt_file",
+            label="task planner v1",
+            path="backend/prompts/task_planner/v1.md",
+        ),
+        planner_rationale=fixture.plan.rationale,
+        selected_tools=selected_tools,
+        step_logs=[
+            {
+                "step_id": step.id,
+                "span_name": "execute_step",
+                "message": f"{step.title}: {step.status.value}.",
+                "status": step.status,
+                "metadata": {
+                    "tool_id": step.tool_id,
+                    "requires_approval": step.requires_approval,
+                },
+            }
+            for step in fixture.plan.steps
+        ],
+        errors=[
+            {
+                "step_id": error.get("step_id"),
+                "message": "Step failed. See task errors for user-facing details.",
+            }
+            for error in fixture.errors
+        ],
+        metadata=TaskTraceMetadata(
+            run_id=fixture.run_id,
+            selected_tool_ids=[selection.tool_id for selection in selected_tools],
+            approval_count=len(fixture.approvals),
+            artifact_count=len(fixture.artifacts),
+            final_status=fixture.status,
+        ),
+    )
+
+
 def task_payload(fixture: TaskAgentFixture) -> dict[str, Any]:
+    debug = fixture.debug or _debug_info(fixture)
     return {
         "run_id": fixture.run_id,
         "task": fixture.task,
@@ -322,6 +377,7 @@ def task_payload(fixture: TaskAgentFixture) -> dict[str, Any]:
         "missing_capabilities": list(fixture.missing_capabilities),
         "errors": list(fixture.errors),
         "follow_up_of": fixture.follow_up_of,
+        "debug": debug.model_dump(mode="json"),
     }
 
 

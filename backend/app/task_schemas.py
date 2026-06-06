@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -122,6 +122,38 @@ class TaskResult(BaseModel):
     next_actions: list[str] = Field(default_factory=list)
 
 
+class TaskPromptSource(BaseModel):
+    type: Literal["inline", "prompt_file"]
+    label: str
+    path: str | None = None
+
+
+class TaskStepLog(BaseModel):
+    step_id: str | None = None
+    span_name: str
+    message: str
+    status: StepStatus | TaskStatus | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TaskTraceMetadata(BaseModel):
+    run_id: str
+    selected_tool_ids: list[str]
+    approval_count: int
+    artifact_count: int
+    final_status: TaskStatus
+
+
+class TaskDebugInfo(BaseModel):
+    trace_name: Literal["task_run", "task_message"]
+    prompt_source: TaskPromptSource
+    planner_rationale: str
+    selected_tools: list[ToolSelection] = Field(default_factory=list)
+    step_logs: list[TaskStepLog] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
+    metadata: TaskTraceMetadata
+
+
 class TaskRunSnapshot(BaseModel):
     run_id: str
     task: str
@@ -136,6 +168,7 @@ class TaskRunSnapshot(BaseModel):
     errors: list[dict[str, Any]] = Field(default_factory=list)
     follow_up_of: str | None = None
     conversation: list[ConversationTurn] = Field(default_factory=list)
+    debug: TaskDebugInfo | None = None
 
 
 class PlannerContext(BaseModel):

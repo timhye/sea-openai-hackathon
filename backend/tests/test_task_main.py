@@ -28,6 +28,7 @@ def test_task_payloads_are_json_serializable_contracts():
             "missing_capabilities",
             "errors",
             "follow_up_of",
+            "debug",
         }
 
 
@@ -50,6 +51,46 @@ def test_failed_tool_payload_exposes_step_error():
     assert payload["errors"] == [
         {"step_id": "read_missing_file", "message": "missing.env was not found."}
     ]
+    assert payload["debug"]["trace_name"] == "task_run"
+    assert payload["debug"]["prompt_source"] == {
+        "type": "prompt_file",
+        "label": "task planner v1",
+        "path": "backend/prompts/task_planner/v1.md",
+    }
+    assert payload["debug"]["metadata"] == {
+        "run_id": "run_failed_tool",
+        "selected_tool_ids": ["file_reader_mock"],
+        "approval_count": 0,
+        "artifact_count": 0,
+        "final_status": "failed",
+    }
+    assert payload["debug"]["errors"] == [
+        {
+            "step_id": "read_missing_file",
+            "message": "Step failed. See task errors for user-facing details.",
+        }
+    ]
+
+
+def test_debug_payload_does_not_log_sensitive_tool_inputs_by_default():
+    payload = task_payload(failed_tool_task())
+    encoded_debug = json.dumps(payload["debug"], sort_keys=True)
+
+    assert "missing.env" not in encoded_debug
+    assert "input" not in encoded_debug
+    assert payload["debug"]["step_logs"][0]["metadata"] == {
+        "tool_id": "file_reader_mock",
+        "requires_approval": False,
+    }
+
+
+def test_follow_up_debug_uses_task_message_trace_name():
+    fixture = next(
+        item for item in all_task_fixtures() if item.run_id == "run_follow_up_refinement"
+    )
+    payload = task_payload(fixture)
+
+    assert payload["debug"]["trace_name"] == "task_message"
 
 
 def test_task_result_payload_carries_artifacts_and_next_actions():
@@ -84,6 +125,9 @@ def test_post_tasks_returns_task_run_snapshot(client):
     assert data["selected_tools"][0]["tool_id"] == "repo_analyzer_mock"
     assert data["plan"]["steps"]
     assert data["artifacts"]
+    assert data["debug"]["metadata"]["run_id"] == data["run_id"]
+    assert data["debug"]["metadata"]["selected_tool_ids"]
+    assert data["debug"]["metadata"]["final_status"] == "completed"
 
 
 def test_post_tasks_reports_missing_capability(client):
@@ -93,6 +137,7 @@ def test_post_tasks_reports_missing_capability(client):
     data = resp.json()
     assert data["status"] == "failed"
     assert data["missing_capabilities"] == ["calendar.write"]
+    assert data["debug"]["metadata"]["final_status"] == "failed"
 
 
 def test_task_approval_flow_approves_and_executes_high_risk_step(client):

@@ -1,15 +1,19 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { ListTodo } from "lucide-react";
+import { Network } from "lucide-react";
 import { ChatInput } from "@/components/ChatInput";
 import { ChatMessage } from "@/components/ChatMessage";
+import { ConceptGraphCard } from "@/components/ConceptGraphCard";
 import { ExecutionRunPanel } from "@/components/ExecutionRunPanel";
+import { NodeDetailDrawer } from "@/components/NodeDetailDrawer";
 import { useChatStore } from "@/store/useChatStore";
 
 export function ChatShell() {
   const messages = useChatStore((state) => state.messages);
   const activeTaskRun = useChatStore((state) => state.activeTaskRun);
+  const activeGraph = useChatStore((state) => state.activeGraph);
+  const graphView = useChatStore((state) => state.graphView);
   const graphStatus = useChatStore((state) => state.graphStatus);
   const lifecyclePhase = useChatStore((state) => state.lifecyclePhase);
   const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
@@ -28,12 +32,12 @@ export function ChatShell() {
                 MA-KDS
               </div>
               <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">
-                Task Agent
+                Concept Map Chat
               </h1>
             </div>
 
             <div className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-500 shadow-sm">
-              Task MVP
+              Graph + Task MVP
             </div>
           </div>
         </header>
@@ -54,7 +58,13 @@ export function ChatShell() {
 
           <aside className="order-1 min-h-0 lg:order-2">
             <div className="h-full min-h-[360px] overflow-hidden lg:sticky lg:top-5">
-              {activeTaskRun ? (
+              {activeGraph ? (
+                <ConceptGraphCard
+                  graph={activeGraph}
+                  graphView={graphView}
+                  status={graphStatus}
+                />
+              ) : activeTaskRun ? (
                 <ExecutionRunPanel run={activeTaskRun} />
               ) : (
                 <EmptyGraphPanel
@@ -66,6 +76,8 @@ export function ChatShell() {
           </aside>
         </div>
       </div>
+
+      <NodeDetailDrawer />
     </main>
   );
 }
@@ -77,33 +89,33 @@ function EmptyGraphPanel({
   status: string;
   lifecyclePhase: string;
 }) {
-  const isWorking = lifecyclePhase === "working";
+  const isWorking = lifecyclePhase !== "idle";
 
   return (
     <article className="flex h-full min-h-[360px] flex-col overflow-hidden rounded-[32px] border border-slate-200/90 bg-gradient-to-b from-white to-slate-50 shadow-2xl shadow-slate-900/10">
       <div className="border-b border-slate-200/80 px-6 py-5">
         <div className="mb-2 text-xs font-extrabold uppercase tracking-[0.18em] text-indigo-600">
-          Run progress
+          Persistent Graph
         </div>
         <h2 className="text-xl font-semibold tracking-tight text-slate-950">
-          Execution plan
+          Full concept tree
         </h2>
         <p className="mt-2 text-sm leading-6 text-slate-500">
-          Describe a task to build the first plan. Follow-up requests will
-          focus this panel instead of creating separate run views.
+          Enter the first topic to build the concept map. Follow-up queries
+          will focus this panel instead of creating separate graph cards.
         </p>
       </div>
 
       <div className="flex flex-1 items-center justify-center p-8">
         <div className="max-w-sm text-center">
           <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-            <ListTodo size={22} strokeWidth={2.4} />
+            <Network size={22} strokeWidth={2.4} />
           </div>
           <div className="text-sm font-bold text-slate-800">
-            {isWorking ? status : "No run yet"}
+            {isWorking ? status : "No graph yet"}
           </div>
           <p className="mt-2 text-sm leading-6 text-slate-500">
-            The run timeline will stay here while the chat scrolls independently.
+            The graph will stay here while the chat scrolls independently.
           </p>
         </div>
       </div>
