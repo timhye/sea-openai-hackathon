@@ -13,7 +13,7 @@ from app.graph import compiled_graph
 from app.streaming.bus import registry, format_sse
 from app.streaming.driver import drive_build, drive_query
 from app.task_runtime import TaskRunStore
-from app.task_schemas import ToolSelection
+from app.task_schemas import TaskStatus, ToolSelection
 
 _logger = logging.getLogger(__name__)
 
@@ -84,6 +84,16 @@ class TaskRequest(BaseModel):
 
 class ApprovalDecisionRequest(BaseModel):
     decision: str
+
+
+class TaskMessageRequest(BaseModel):
+    role: str = "user"
+    message: str
+
+
+class TaskApprovalRequest(BaseModel):
+    approved: bool
+    reason: str | None = None
 
 
 def _config(run_id: str) -> dict:
@@ -211,6 +221,57 @@ async def resolve_task_approval(
     return record.snapshot().model_dump(mode="json")
 
 
+@app.post("/tasks/{run_id}/messages")
+async def task_messages(run_id: str, body: TaskMessageRequest):
+    record = task_store.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+    task_store._emit(record, "message_received", body.model_dump(mode="json"))
+    return record.snapshot().model_dump(mode="json")
+
+
+@app.post("/tasks/{run_id}/approve")
+async def task_approve(run_id: str, body: TaskApprovalRequest):
+    record = task_store.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+    if record.status != TaskStatus.awaiting_approval:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Task {run_id} is not waiting for approval.",
+        )
+
+    pending = next(
+        (approval for approval in record.approvals if approval.status == "pending"),
+        None,
+    )
+    if pending is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Task {run_id} has no pending approval.",
+        )
+
+    decision = "approved" if body.approved else "rejected"
+    record = await task_store.resolve_approval(run_id, pending.id, decision)
+    return record.snapshot().model_dump(mode="json")
+
+
+@app.post("/tasks/{run_id}/cancel")
+async def task_cancel(run_id: str):
+    record = task_store.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+    if record.status in {TaskStatus.cancelled, TaskStatus.completed}:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Task {run_id} cannot be cancelled in status {record.status.value}.",
+        )
+
+    record.status = TaskStatus.cancelled
+    task_store._emit(record, "task_cancelled", {"status": record.status.value})
+    return record.snapshot().model_dump(mode="json")
+
+
 async def _sse_generator(run_id: str, rs):
     """Yield SSE frames for one subscriber: a checkpoint-backed snapshot first,
     then live deltas. Events already covered by the snapshot sequence are skipped;
@@ -263,6 +324,16 @@ async def get_graph(run_id: str):
     _require_legacy_concept_graph_enabled()
     state = await _require_state(run_id)
     return _graph_payload(state.values)
+
+
+@app.get("/tools")
+async def tools():
+    return {
+        "tools": [
+            adapter.definition.model_dump(mode="json")
+            for adapter in task_store.registry.list_tools()
+        ],
+    }
 
 
 @app.post("/query")
