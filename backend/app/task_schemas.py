@@ -40,6 +40,10 @@ class ToolDefinition(BaseModel):
     risk_level: ToolRiskLevel
     requires_approval: bool
     input_schema: dict[str, Any]
+    output_schema: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: int = 30
+    error_mapping: dict[str, str] = Field(default_factory=dict)
+    secret_handling: str = "No connector secrets are required."
 
 
 class ToolSelection(BaseModel):
