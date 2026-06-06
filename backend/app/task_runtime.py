@@ -184,7 +184,13 @@ class TaskRunStore:
         self._emit(record, "task_status", {"status": record.status.value})
         result = await self.dispatcher.dispatch(
             record.plan,
-            context={"task": record.task},
+            context={
+                "task": record.task,
+                "file_contents": {
+                    "README.md": "Task agent smoke README.",
+                    "backend/config/config.yaml": "main_model: gpt-4o-mini",
+                },
+            },
             approved_step_ids=record.approved_step_ids,
         )
         record.status = result.status

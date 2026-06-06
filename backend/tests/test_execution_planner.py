@@ -39,6 +39,24 @@ def test_planner_reports_missing_capabilities_without_fake_tools():
     assert output.intent.required_capabilities == ["calendar.write"]
 
 
+def test_planner_reports_travel_booking_as_missing_capability():
+    output = _planner().plan("Book a flight.")
+
+    assert output.selected_tools == []
+    assert output.missing_capabilities == ["travel.book"]
+    assert output.intent.required_capabilities == ["travel.book"]
+
+
+def test_planner_selects_draft_before_send_for_approval_smoke():
+    output = _planner().plan("Draft and send a message to the team.")
+
+    assert [selection.tool_id for selection in output.selected_tools] == [
+        "report_writer_mock",
+        "message_sender_mock",
+    ]
+    assert output.plan.steps[1].depends_on == [output.plan.steps[0].id]
+
+
 def test_planner_builds_file_reader_input_from_task_path():
     output = _planner().plan("Read backend/config/config.yaml and summarize it.")
 

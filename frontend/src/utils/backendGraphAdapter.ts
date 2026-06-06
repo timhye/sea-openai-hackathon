@@ -70,10 +70,17 @@ export function backendSnapshotToConceptGraph(
   topic: string,
   snapshot: BackendGraphSnapshot,
 ): ConceptGraph {
-  const root = findRoot(snapshot.nodes, topic);
-  const sourceById = new Map(snapshot.sources.map((source) => [source.local_id, source]));
-  const nodeById = new Map(snapshot.nodes.map((node) => [node.id, node]));
-  const edges = withImpliedHierarchyEdges(snapshot.nodes, snapshot.edges, nodeById);
+  const normalizedSnapshot = withUniqueNodeIds(snapshot);
+  const root = findRoot(normalizedSnapshot.nodes, topic);
+  const sourceById = new Map(normalizedSnapshot.sources.map((source) => [source.local_id, source]));
+  const nodeById = new Map(normalizedSnapshot.nodes.map((node) => [node.id, node]));
+  const edges = dedupeBackendEdges(
+    withImpliedHierarchyEdges(
+      normalizedSnapshot.nodes,
+      normalizedSnapshot.edges,
+      nodeById,
+    ),
+  );
 
   return {
     id: runId,
@@ -82,8 +89,37 @@ export function backendSnapshotToConceptGraph(
     description: "A live generated run plan built from typed backend state.",
     layoutMode: "learning-path",
     rootId: root?.id ?? slugify(topic),
-    nodes: snapshot.nodes.map((node) => toConceptNode(node, edges, sourceById, nodeById)),
+    nodes: normalizedSnapshot.nodes.map((node) => toConceptNode(node, edges, sourceById, nodeById)),
     edges: edges.map(toConceptEdge),
+  };
+}
+
+function withUniqueNodeIds(snapshot: BackendGraphSnapshot): BackendGraphSnapshot {
+  const counts = new Map<string, number>();
+  const firstUniqueIdByOriginal = new Map<string, string>();
+  const nodes = snapshot.nodes.map((node) => {
+    const nextCount = (counts.get(node.id) ?? 0) + 1;
+    counts.set(node.id, nextCount);
+    const uniqueId = nextCount === 1 ? node.id : `${node.id}__${nextCount}`;
+    if (!firstUniqueIdByOriginal.has(node.id)) {
+      firstUniqueIdByOriginal.set(node.id, uniqueId);
+    }
+    return { ...node, id: uniqueId };
+  });
+
+  return {
+    nodes: nodes.map((node) => ({
+      ...node,
+      parent_id: node.parent_id
+        ? firstUniqueIdByOriginal.get(node.parent_id) ?? node.parent_id
+        : node.parent_id,
+    })),
+    edges: snapshot.edges.map((edge) => ({
+      ...edge,
+      source: firstUniqueIdByOriginal.get(edge.source) ?? edge.source,
+      target: firstUniqueIdByOriginal.get(edge.target) ?? edge.target,
+    })),
+    sources: snapshot.sources,
   };
 }
 
@@ -105,6 +141,18 @@ function upsertEdge(edges: BackendEdge[], edge: BackendEdge): BackendEdge[] {
   const exists = edges.some((candidate) => edgeKey(candidate) === edgeKey(edge));
   if (!exists) return [...edges, edge];
   return edges.map((candidate) => (edgeKey(candidate) === edgeKey(edge) ? edge : candidate));
+}
+
+function dedupeBackendEdges(edges: BackendEdge[]): BackendEdge[] {
+  const seen = new Set<string>();
+  const result: BackendEdge[] = [];
+  edges.forEach((edge) => {
+    const key = edgeKey(edge);
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(edge);
+  });
+  return result;
 }
 
 function edgeKey(edge: Pick<BackendEdge, "source" | "target" | "type">): string {

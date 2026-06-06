@@ -104,6 +104,12 @@ class ToolDispatcher:
                 failed_step_ids.add(step.id)
                 errors.append({"step_id": step.id, "message": message})
                 continue
+            if is_failed_tool_output(output):
+                message = failure_message_for_output(step, output)
+                steps[index] = _fail_step(step, message)
+                failed_step_ids.add(step.id)
+                errors.append({"step_id": step.id, "message": message})
+                continue
 
             completed = step.model_copy(update={"status": StepStatus.completed})
             steps[index] = completed
@@ -166,6 +172,19 @@ def artifact_from_tool_output(step: ExecutionStep, output: dict[str, Any]) -> Ex
         data=output,
         step_id=step.id,
     )
+
+
+def is_failed_tool_output(output: dict[str, Any]) -> bool:
+    return output.get("found") is False or output.get("ok") is False
+
+
+def failure_message_for_output(step: ExecutionStep, output: dict[str, Any]) -> str:
+    if output.get("found") is False:
+        path = output.get("path")
+        if not path and isinstance(step.input, dict):
+            path = step.input.get("path")
+        return f"{path or step.title} was not found."
+    return str(output.get("message") or f"Tool reported failure: {step.tool_id}")
 
 
 def _fail_step(step: ExecutionStep, message: str) -> ExecutionStep:
