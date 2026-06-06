@@ -1,0 +1,184 @@
+import pytest
+from pydantic import ValidationError
+
+from app.task_schemas import (
+    ApprovalRequest,
+    ExecutionArtifact,
+    ExecutionPlan,
+    ExecutionStep,
+    StepStatus,
+    TaskResult,
+    TaskStatus,
+    ToolDefinition,
+    ToolRiskLevel,
+    ToolSelection,
+)
+
+
+def test_task_status_values():
+    assert {status.value for status in TaskStatus} == {
+        "received",
+        "planning",
+        "awaiting_approval",
+        "executing",
+        "completed",
+        "failed",
+        "cancelled",
+    }
+
+
+def test_step_status_values():
+    assert {status.value for status in StepStatus} == {
+        "pending",
+        "running",
+        "blocked",
+        "awaiting_approval",
+        "completed",
+        "failed",
+        "skipped",
+    }
+
+
+def test_tool_definition_requires_risk_and_approval_metadata():
+    tool = ToolDefinition.model_validate({
+        "id": "repo_analyzer_mock",
+        "name": "Repository Analyzer",
+        "description": "Summarizes repository structure.",
+        "capabilities": ["repo.read", "repo.summarize"],
+        "risk_level": "low",
+        "requires_approval": False,
+        "input_schema": {"type": "object"},
+    })
+
+    assert tool.risk_level == ToolRiskLevel.low
+    assert tool.requires_approval is False
+
+
+def test_tool_definition_rejects_unknown_risk_level():
+    with pytest.raises(ValidationError):
+        ToolDefinition.model_validate({
+            "id": "danger",
+            "name": "Danger",
+            "description": "Invalid tool.",
+            "capabilities": [],
+            "risk_level": "critical",
+            "requires_approval": True,
+            "input_schema": {},
+        })
+
+
+def test_tool_selection_carries_capability_reasoning():
+    selection = ToolSelection.model_validate({
+        "tool_id": "web_search_mock",
+        "reason": "The task needs external background context.",
+        "required_capabilities": ["web.search"],
+    })
+
+    assert selection.required_capabilities == ["web.search"]
+
+
+def test_execution_step_defaults_are_explicit_and_isolated():
+    first = ExecutionStep.model_validate({
+        "id": "step_1",
+        "title": "Inspect repo",
+        "description": "Read the source tree.",
+    })
+    second = ExecutionStep.model_validate({
+        "id": "step_2",
+        "title": "Write report",
+        "description": "Summarize findings.",
+    })
+
+    first.input["path"] = "backend"
+    first.depends_on.append("bootstrap")
+
+    assert first.status == StepStatus.pending
+    assert first.risk_level == ToolRiskLevel.low
+    assert first.requires_approval is False
+    assert second.input == {}
+    assert second.depends_on == []
+
+
+def test_execution_step_accepts_tool_risk_and_approval():
+    step = ExecutionStep.model_validate({
+        "id": "send_message",
+        "title": "Send update",
+        "description": "Notify a user.",
+        "tool_id": "message_sender_mock",
+        "input": {"recipient": "demo@example.com"},
+        "depends_on": ["write_report"],
+        "status": "awaiting_approval",
+        "risk_level": "high",
+        "requires_approval": True,
+    })
+
+    assert step.status == StepStatus.awaiting_approval
+    assert step.risk_level == ToolRiskLevel.high
+    assert step.requires_approval is True
+
+
+def test_execution_plan_contains_steps_and_rationale():
+    plan = ExecutionPlan.model_validate({
+        "steps": [
+            {
+                "id": "step_1",
+                "title": "Search",
+                "description": "Find relevant context.",
+                "tool_id": "web_search_mock",
+            }
+        ],
+        "rationale": "Search before writing the answer.",
+    })
+
+    assert plan.steps[0].tool_id == "web_search_mock"
+    assert plan.rationale
+
+
+def test_approval_request_defaults_to_pending():
+    approval = ApprovalRequest.model_validate({
+        "id": "approval_1",
+        "step_id": "send_message",
+        "tool_id": "message_sender_mock",
+        "reason": "Sending an external message needs review.",
+        "risk_level": "high",
+    })
+
+    assert approval.status == "pending"
+    assert approval.risk_level == ToolRiskLevel.high
+
+
+def test_task_result_accepts_artifacts_and_next_actions():
+    result = TaskResult.model_validate({
+        "summary": "Repository review complete.",
+        "artifacts": [
+            {
+                "id": "artifact_1",
+                "type": "report",
+                "title": "Repository Summary",
+                "data": {"files": 12},
+                "step_id": "write_report",
+            },
+            {
+                "id": "artifact_2",
+                "type": "text",
+                "title": "Plain Summary",
+                "data": "No blockers found.",
+            },
+        ],
+        "next_actions": ["Review the report."],
+    })
+
+    assert isinstance(result.artifacts[0], ExecutionArtifact)
+    assert result.artifacts[1].step_id is None
+    assert result.next_actions == ["Review the report."]
+
+
+def test_task_schemas_are_independent_from_concept_graph_models():
+    import app.schemas as graph_schemas
+    import app.task_schemas as task_schemas
+
+    assert task_schemas.ExecutionStep is not graph_schemas.GraphNode
+    assert task_schemas.ExecutionArtifact is not graph_schemas.GraphSnapshot
+    assert not hasattr(task_schemas, "GraphNode")
+    assert not hasattr(task_schemas, "GraphEdge")
+    assert not hasattr(task_schemas, "GraphSnapshot")
