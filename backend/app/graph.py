@@ -8,14 +8,12 @@ the route layer with `ENABLE_LEGACY_CONCEPT_GRAPH=false`.
 from __future__ import annotations
 
 import math
-import sqlite3
-from pathlib import Path
 
 from langgraph.graph import StateGraph, START
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import interrupt, Send
 
 from app.agents.base import get_client, load_prompt, traced_node
+from app.checkpointing import make_checkpointer
 from app.config import settings
 from app.pipeline_graph import pipeline_graph
 from app.postprocessing import postprocess_node
@@ -471,17 +469,7 @@ def postprocess_main_node(state: MainState) -> dict:
 
 
 def _make_checkpointer():
-    backend = (settings.checkpoint_backend or "memory").lower()
-    if backend == "memory":
-        return MemorySaver()
-    if backend == "sqlite":
-        from langgraph.checkpoint.sqlite import SqliteSaver
-
-        path = Path(settings.checkpoint_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(path), check_same_thread=False)
-        return SqliteSaver(conn)
-    raise ValueError(f"Unsupported checkpoint_backend: {settings.checkpoint_backend}")
+    return make_checkpointer()
 
 
 def build_graph():

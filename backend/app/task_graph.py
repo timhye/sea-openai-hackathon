@@ -1,16 +1,13 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterable
-from pathlib import Path
 
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from app.agents.task_classifier import classify_task
 from app.agents.tool_selector import select_tools
-from app.config import settings
+from app.checkpointing import make_checkpointer
 from app.task_state import TaskState
 
 
@@ -225,17 +222,7 @@ def _route_approval(state: TaskState) -> str:
 
 
 def _make_checkpointer():
-    backend = (settings.checkpoint_backend or "memory").lower()
-    if backend == "memory":
-        return MemorySaver()
-    if backend == "sqlite":
-        from langgraph.checkpoint.sqlite import SqliteSaver
-
-        path = Path(settings.checkpoint_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(path), check_same_thread=False)
-        return SqliteSaver(conn)
-    raise ValueError(f"Unsupported checkpoint_backend: {settings.checkpoint_backend}")
+    return make_checkpointer()
 
 
 def build_task_graph():
@@ -267,7 +254,6 @@ def build_task_graph():
     builder.add_edge("execute_plan", "synthesize_result")
     builder.add_edge("synthesize_result", "complete")
     builder.add_edge("complete", END)
-
     return builder.compile(checkpointer=_make_checkpointer())
 
 

@@ -151,3 +151,15 @@ async def test_task_store_stream_replays_snapshot_then_events():
     assert first["data"]["run_id"] == record.run_id
     assert second["seq"] > first["seq"]
     json.dumps(second)
+
+
+def test_task_endpoint_reads_created_task(client):
+    resp = client.post("/tasks", json={"task": "Inspect the repo and write a report."})
+
+    assert resp.status_code == 200
+    created = resp.json()
+    fetched = client.get(f"/tasks/{created['run_id']}")
+
+    assert fetched.status_code == 200
+    assert fetched.json()["run_id"] == created["run_id"]
+    assert fetched.json()["status"] == "completed"
