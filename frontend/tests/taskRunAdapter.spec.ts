@@ -62,6 +62,14 @@ const baseSnapshot: TaskRunSnapshot = {
   missing_capabilities: [],
   errors: [],
   follow_up_of: null,
+  conversation: [
+    {
+      id: "turn_1",
+      run_id: "run_multi_tool",
+      role: "user",
+      content: "Inspect the repo and write a report.",
+    },
+  ],
 };
 
 const snapshotEvent: TaskRunEvent = {
@@ -187,6 +195,43 @@ test("artifact events upsert deterministic artifacts", () => {
 
   expect(state.artifacts).toEqual([
     expect.objectContaining({ id: "artifact_report", title: "Task Agent Report" }),
+  ]);
+});
+
+test("conversation events append follow-up turns separately from artifacts", () => {
+  const state = applyTaskRunEvents([
+    snapshotEvent,
+    {
+      type: "conversation_appended",
+      seq: 1,
+      run_id: "run_multi_tool",
+      data: {
+        id: "turn_2",
+        run_id: "run_multi_tool",
+        role: "user",
+        content: "Revise that report to focus on approval risks.",
+      },
+    },
+    {
+      type: "artifact_created",
+      seq: 2,
+      run_id: "run_multi_tool",
+      data: {
+        id: "artifact_refined_report",
+        type: "report",
+        title: "Refined Task Agent Report",
+        data: "- Approval risk",
+        step_id: "write_report",
+      },
+    },
+  ]);
+
+  expect(state.conversation.map((turn) => turn.content)).toEqual([
+    "Inspect the repo and write a report.",
+    "Revise that report to focus on approval risks.",
+  ]);
+  expect(state.artifacts).toEqual([
+    expect.objectContaining({ id: "artifact_refined_report" }),
   ]);
 });
 

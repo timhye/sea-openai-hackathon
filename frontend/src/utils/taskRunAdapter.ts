@@ -21,6 +21,7 @@ export function emptyTaskRunState(runId = ""): TaskRunState {
     missing_capabilities: [],
     errors: [],
     follow_up_of: null,
+    conversation: [],
     lastSeq: -1,
   };
 }
@@ -105,6 +106,15 @@ export function applyTaskRunEvent(
         {
           ...state,
           artifacts: upsertArtifact(state.artifacts, event.data),
+        },
+        event.seq,
+      );
+
+    case "conversation_appended":
+      return withSeq(
+        {
+          ...state,
+          conversation: [...state.conversation, event.data],
         },
         event.seq,
       );
