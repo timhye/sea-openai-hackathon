@@ -14,6 +14,7 @@ async def expansion_node(state: PipelineState) -> dict:
     client = get_client()
     layer = state["layer"]
     max_children = settings.max_children_l2 if layer == "L2" else settings.max_children_l3
+    follow_up_query = str(state.get("query") or "").strip()
 
     findings_parts = []
     for finding in state.get("findings", []):
@@ -33,6 +34,7 @@ async def expansion_node(state: PipelineState) -> dict:
                 f"Node being expanded: {state['parent_label']}\n"
                 f"What we already know: {state['parent_summary']}\n"
                 f"This node's relationship to its parent: {state['parent_edge_type']}\n"
+                f"Follow-up question to satisfy: {follow_up_query or 'none'}\n"
                 f"Research findings:\n{findings_text}\n\n"
                 f"Produce at most {max_children} child nodes."
             ),

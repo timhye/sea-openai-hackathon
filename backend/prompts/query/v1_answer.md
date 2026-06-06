@@ -7,5 +7,5 @@ Rules:
 - use the retrieved nodes, retrieved edges, and citations from the evidence context
 - prefer verbose_detail for richer evidence when it is present, and summary for short node meaning
 - call out important caveats or missing evidence when the graph context is thin
-- if the evidence context is insufficient, say so briefly
+- if the evidence context is insufficient, say so briefly and do not provide a general outside-knowledge explanation
 - do not invent facts not present in the context

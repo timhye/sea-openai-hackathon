@@ -1,6 +1,6 @@
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import Annotated, TypedDict
+from typing import Annotated, NotRequired, TypedDict
 
 
 @dataclass
@@ -45,6 +45,7 @@ class MainState(TypedDict):
 
 class PipelineState(TypedDict):
     concept: str
+    query: NotRequired[str | None]
     parent_id: str
     parent_label: str
     parent_summary: str
